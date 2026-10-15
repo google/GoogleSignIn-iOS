@@ -116,6 +116,9 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 }
 
 @implementation GIDGoogleUser {
+  // The service that performs token refreshes.
+  OIDAuthorizationService *_authorizationService;
+
   // A queue for pending token refresh handlers so we don't fire multiple requests in parallel.
   // Access to this ivar should be synchronized.
   NSMutableArray<GIDGoogleUserCompletion> *_tokenRefreshHandlerQueue;
@@ -251,10 +254,10 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
         [self.authState tokenRefreshRequestWithAdditionalParameters:additionalParameters];
   }
 
-  [OIDAuthorizationService performTokenRequest:tokenRefreshRequest
-                 originalAuthorizationResponse:authorizationResponse
-                                      callback:^(OIDTokenResponse *_Nullable tokenResponse,
-                                                 NSError *_Nullable error) {
+  [_authorizationService performTokenRequest:tokenRefreshRequest
+               originalAuthorizationResponse:authorizationResponse
+                                    callback:^(OIDTokenResponse *_Nullable tokenResponse,
+                                               NSError *_Nullable error) {
     // Update the auth state under `_authStateLock` so this refresh cannot interleave with
     // -updateWithTokenResponse:authorizationResponse:profileData:.
     NSError *effectiveError = error;
@@ -347,12 +350,21 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 
 - (instancetype)initWithAuthState:(OIDAuthState *)authState
                       profileData:(nullable GIDProfileData *)profileData {
+  return [self initWithAuthState:authState
+                     profileData:profileData
+            authorizationService:[[OIDAuthorizationService alloc] init]];
+}
+
+- (instancetype)initWithAuthState:(OIDAuthState *)authState
+                      profileData:(nullable GIDProfileData *)profileData
+             authorizationService:(OIDAuthorizationService *)authorizationService {
   self = [super init];
   if (self) {
     // Create the lock object before -updateTokensWithAuthState: below synchronizes on it.
     _authStateLock = [[NSObject alloc] init];
 
     _tokenRefreshHandlerQueue = [[NSMutableArray alloc] init];
+    _authorizationService = authorizationService;
 
     // Park the profile for the first snapshot, built by -updateTokensWithAuthState: below.
     _pendingProfile = profileData;
