@@ -151,6 +151,8 @@ static NSString *const kDriveScope = @"https://www.googleapis.com/auth/drive";
 
 static NSString *const kTokenURL = @"https://oauth2.googleapis.com/token";
 
+static NSString *const kUserInfoAccessToken = @"access&token=with#reserved";
+
 static NSString *const kFakeURL = @"http://foo.com";
 
 static NSString *const kEMMSupport = @"1";
@@ -275,6 +277,9 @@ static NSString *const kMultipleClaimsJsonString =
 
   // Test user defaults injected into |GIDSignIn| (and used by |GIDAppCheck|).
   NSUserDefaults *_testUserDefaults;
+
+  // When set, the OAuth helper uses a thin ID token and fulfills the userinfo request with it.
+  NSDictionary<NSString *, NSString *> *_userinfoResponse;
 }
 @end
 
@@ -650,6 +655,32 @@ static NSString *const kMultipleClaimsJsonString =
   ).andDo(^(NSInvocation *invocation) {
     self->_keychainSaved = self->_saveAuthorizationReturnValue;
   });
+
+  [self OAuthLoginWithAddScopesFlow:NO
+                          authError:nil
+                         tokenError:nil
+            emmPasscodeInfoRequired:NO
+               claimsAsJSONRequired:NO
+                      keychainError:NO
+                     restoredSignIn:NO
+                     oldAccessToken:NO
+                        modalCancel:NO];
+}
+
+- (void)testOAuthLogin_FetchesMissingProfileFromUserInfo {
+  OCMStub(
+    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
+  ).andDo(^(NSInvocation *invocation) {
+    self->_keychainSaved = self->_saveAuthorizationReturnValue;
+  });
+  OCMStub([_authorization fetcherService]).andReturn(_fetcherService);
+
+  _userinfoResponse = @{
+    kBasicProfileNameKey : kFatName,
+    kBasicProfileGivenNameKey : kFatGivenName,
+    kBasicProfileFamilyNameKey : kFatFamilyName,
+    kBasicProfilePictureKey : kFatPictureURL,
+  };
 
   [self OAuthLoginWithAddScopesFlow:NO
                           authError:nil
@@ -2094,10 +2125,13 @@ static NSString *const kMultipleClaimsJsonString =
                                                                nonce:nonce
                                                          errorString:authError];
 
-  NSString *idToken = claims ? [OIDTokenResponse fatIDTokenWithClaims] : [OIDTokenResponse fatIDToken];
+  NSString *idToken = _userinfoResponse ? [OIDTokenResponse idToken]
+      : claims ? [OIDTokenResponse fatIDTokenWithClaims] : [OIDTokenResponse fatIDToken];
+  NSString *accessToken = _userinfoResponse ? kUserInfoAccessToken
+      : restoredSignIn ? kAccessToken : nil;
   OIDTokenResponse *tokenResponse =
       [OIDTokenResponse testInstanceWithIDToken:idToken
-                                    accessToken:restoredSignIn ? kAccessToken : nil
+                                    accessToken:accessToken
                                       expiresIn:oldAccessToken ? @(300) : nil
                                    refreshToken:kRefreshToken
                                    tokenRequest:nil];
@@ -2261,6 +2295,10 @@ static NSString *const kMultipleClaimsJsonString =
 
   // DecodeIdTokenCallback
   [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
+  if (_userinfoResponse) {
+    // The fallback reads lastTokenResponse again for accessToken.
+    [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
+  }
 
   // SaveAuthCallback
   __block OIDAuthState *authState;
@@ -2299,6 +2337,26 @@ static NSString *const kMultipleClaimsJsonString =
   } else {
     // Simulate token endpoint response.
     _savedTokenCallback(tokenResponse, nil);
+  }
+
+  if (_userinfoResponse) {
+    XCTAssertTrue([self isFetcherStarted], @"should start the userinfo fetch");
+    NSURL *userinfoURL = [self fetchedURL];
+    XCTAssertEqualObjects(userinfoURL.scheme, @"https");
+    XCTAssertEqualObjects(userinfoURL.host, @"www.googleapis.com");
+    XCTAssertEqualObjects(userinfoURL.path, @"/oauth2/v3/userinfo");
+
+    NSURLComponents *components =
+        [NSURLComponents componentsWithURL:userinfoURL resolvingAgainstBaseURL:NO];
+    NSURLQueryItem *accessTokenItem = nil;
+    for (NSURLQueryItem *item in components.queryItems) {
+      if ([item.name isEqualToString:@"access_token"]) {
+        accessTokenItem = item;
+        break;
+      }
+    }
+    XCTAssertEqualObjects(accessTokenItem.value, kUserInfoAccessToken);
+    [self didFetch:_userinfoResponse error:nil];
   }
 
   if (keychainError) {
