@@ -923,8 +923,8 @@ static NSString *const kNewScope = @"newScope";
                                               NSError *_Nullable error) {
     [completionExpectation fulfill];
   }];
-  XCTAssertNotNil(_tokenFetchHandler);
-  OIDTokenCallback tokenFetchHandler = _tokenFetchHandler;
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  OIDTokenCallback tokenFetchHandler = _authorizationService.lastTokenCallback;
 
   XCTestExpectation *refreshExpectation = [self expectationWithDescription:@"Refreshes finished"];
   XCTestExpectation *updateExpectation = [self expectationWithDescription:@"Updates finished"];
@@ -1053,7 +1053,8 @@ static NSString *const kNewScope = @"newScope";
                                       expiresIn:@(kAccessTokenExpiresIn)
                                    refreshToken:kRefreshToken
                                    tokenRequest:nil];
-  _tokenFetchHandler(staleResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(staleResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 
   XCTAssertEqualObjects(user.accessToken.tokenString, @"access_token_after_add_scopes");
@@ -1084,7 +1085,8 @@ static NSString *const kNewScope = @"newScope";
   NSError *staleError = [NSError errorWithDomain:OIDOAuthTokenErrorDomain
                                             code:OIDErrorCodeOAuthTokenInvalidGrant
                                         userInfo:nil];
-  _tokenFetchHandler(nil, staleError);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(nil, staleError);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 
   XCTAssertTrue(user.authState.isAuthorized);
