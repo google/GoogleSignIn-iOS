@@ -22,6 +22,7 @@
 #import "GoogleSignIn/Sources/GIDApplication/Fake/GIDFakeApplication.h"
 #import "GoogleSignIn/Sources/GIDEMMAlertPresenter/Fake/GIDFakeEMMAlertPresenter.h"
 #import "GoogleSignIn/Sources/GIDEMMErrorHandler.h"
+#import "GoogleSignIn/Sources/GIDSignInStrings.h"
 #import "GoogleSignIn/Tests/Unit/UIAlertAction+Testing.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -52,12 +53,20 @@ NS_ASSUME_NONNULL_BEGIN
 @implementation GIDEMMErrorHandlerTest {
   // The window the fake application reports as key.
   UIWindow *_keyWindow;
-  // Stands in for UIApplication.
+  // The fake application that the handler gets its key window from and opens URLs through.
   GIDFakeApplication *_application;
   // Records the alert the handler asks to present instead of showing it.
   GIDFakeEMMAlertPresenter *_alertPresenter;
   // The handler under test.
   GIDEMMErrorHandler *_handler;
+  // The localized title of the OK action, looked up the same way the handler looks it up.
+  NSString *_okTitle;
+  // The localized title of the Cancel action.
+  NSString *_cancelTitle;
+  // The localized title of the Settings action.
+  NSString *_settingsTitle;
+  // The localized title of the Connect action.
+  NSString *_connectTitle;
 }
 
 - (void)setUp {
@@ -68,9 +77,21 @@ NS_ASSUME_NONNULL_BEGIN
   _alertPresenter = [[GIDFakeEMMAlertPresenter alloc] init];
   _handler = [[GIDEMMErrorHandler alloc] initWithApplication:_application
                                               alertPresenter:_alertPresenter];
+  _okTitle = [GIDSignInStrings localizedStringForKey:@"OK" text:@"OK"];
+  _cancelTitle = [GIDSignInStrings localizedStringForKey:@"Cancel" text:@"Cancel"];
+  _settingsTitle = [GIDSignInStrings localizedStringForKey:@"SettingsAppName" text:@"Settings"];
+  _connectTitle = [GIDSignInStrings localizedStringForKey:@"EmmConnectLabel" text:@"Connect"];
 }
 
 - (void)tearDown {
+  _handler = nil;
+  _okTitle = nil;
+  _cancelTitle = nil;
+  _settingsTitle = nil;
+  _connectTitle = nil;
+  _alertPresenter = nil;
+  _application = nil;
+  _keyWindow = nil;
   [super tearDown];
 }
 
@@ -112,8 +133,9 @@ NS_ASSUME_NONNULL_BEGIN
           title, [alert.actions valueForKey:@"title"]);
 }
 
-// Asserts that the given URL string was opened through the application in performing an action.
-- (void)expectOpenURLString:(NSString *)urlString inAction:(void (^)(void))action {
+// Performs `action`, then asserts that `urlString` is the only URL opened through the application
+// so far.
+- (void)assertOnlyOpenedURLString:(NSString *)urlString afterAction:(void (^)(void))action {
   action();
   XCTAssertEqualObjects(_application.openedURLs, @[ [NSURL URLWithString:urlString] ]);
 }
@@ -121,8 +143,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Verifies that the handler doesn't handle non-exist error.
 - (void)testNoError {
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
-  [_handler handleErrorFromResponse:@{ @"abc" : @123 }
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:@{ @"abc" : @123 } completion:spy.completion];
   XCTAssertEqual(spy.callCount, 0);
   [self waitForMainQueue];
   XCTAssertEqual(spy.callCount, 1);
@@ -141,8 +162,7 @@ NS_ASSUME_NONNULL_BEGIN
   for (id nonStringValue in nonStringValues) {
     GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
     NSDictionary<NSString *, id> *response = @{ @"error" : nonStringValue };
-    [_handler handleErrorFromResponse:response
-                           completion:spy.completion];
+    [_handler handleErrorFromResponse:response completion:spy.completion];
     XCTAssertEqual(spy.callCount, 0);
     [self waitForMainQueue];
     XCTAssertEqual(spy.callCount, 1);
@@ -157,8 +177,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)testNoEMMError {
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"invalid_token" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   XCTAssertEqual(spy.callCount, 0);
   [self waitForMainQueue];
   XCTAssertEqual(spy.callCount, 1);
@@ -173,8 +192,7 @@ NS_ASSUME_NONNULL_BEGIN
   NSUInteger dismissCountBefore = _alertPresenter.dismissCount;
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_something_wrong" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -182,21 +200,21 @@ NS_ASSUME_NONNULL_BEGIN
   // A second EMM error while the first dialog is pending is reported as handled, but must not
   // present a second dialog.
   GIDEMMCompletionSpy *secondSpy = [[GIDEMMCompletionSpy alloc] init];
-  [_handler handleErrorFromResponse:response
-                         completion:secondSpy.completion];
+  [_handler handleErrorFromResponse:response completion:secondSpy.completion];
   XCTAssertEqual(secondSpy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
   XCTAssertEqual(secondSpy.callCount, 1);
   XCTAssertTrue(secondSpy.handled);
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"OK" ]];
+  [self assertAlert:alert hasActionTitles:@[ _okTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self tapActionTitled:@"OK" inAlert:alert];
+  [self tapActionTitled:_okTitle inAlert:alert];
+  XCTAssertEqual(_application.openedURLs.count, 0u);
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -211,8 +229,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDEMMCompletionSpy *firstSpy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_something_wrong" };
-  [_handler handleErrorFromResponse:response
-                         completion:firstSpy.completion];
+  [_handler handleErrorFromResponse:response completion:firstSpy.completion];
 
   [self waitForMainQueue];
   XCTAssertEqual(firstSpy.callCount, 1);
@@ -223,16 +240,16 @@ NS_ASSUME_NONNULL_BEGIN
   _application.keyWindow = _keyWindow;
 
   GIDEMMCompletionSpy *secondSpy = [[GIDEMMCompletionSpy alloc] init];
-  [_handler handleErrorFromResponse:response
-                         completion:secondSpy.completion];
+  [_handler handleErrorFromResponse:response completion:secondSpy.completion];
   XCTAssertEqual(secondSpy.callCount, 0);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"OK" ]];
-  [self tapActionTitled:@"OK" inAlert:alert];
+  [self assertAlert:alert hasActionTitles:@[ _okTitle ]];
+  [self tapActionTitled:_okTitle inAlert:alert];
+  XCTAssertEqual(_application.openedURLs.count, 0u);
   XCTAssertEqual(secondSpy.callCount, 1);
   XCTAssertTrue(secondSpy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -244,20 +261,20 @@ NS_ASSUME_NONNULL_BEGIN
   NSUInteger dismissCountBefore = _alertPresenter.dismissCount;
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_passcode_required" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"Cancel", @"Settings" ]];
+  [self assertAlert:alert hasActionTitles:@[ _cancelTitle, _settingsTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self tapActionTitled:@"Cancel" inAlert:alert];
+  [self tapActionTitled:_cancelTitle inAlert:alert];
+  XCTAssertEqual(_application.openedURLs.count, 0u);
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -269,21 +286,20 @@ NS_ASSUME_NONNULL_BEGIN
   NSUInteger dismissCountBefore = _alertPresenter.dismissCount;
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_passcode_required" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"Cancel", @"Settings" ]];
+  [self assertAlert:alert hasActionTitles:@[ _cancelTitle, _settingsTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self expectOpenURLString:UIApplicationOpenSettingsURLString inAction:^() {
-    [self tapActionTitled:@"Settings" inAlert:alert];
+  [self assertOnlyOpenedURLString:UIApplicationOpenSettingsURLString afterAction:^() {
+    [self tapActionTitled:_settingsTitle inAlert:alert];
   }];
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
@@ -296,20 +312,20 @@ NS_ASSUME_NONNULL_BEGIN
   NSUInteger dismissCountBefore = _alertPresenter.dismissCount;
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_app_verification_required" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"OK" ]];
+  [self assertAlert:alert hasActionTitles:@[ _okTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self tapActionTitled:@"OK" inAlert:alert];
+  [self tapActionTitled:_okTitle inAlert:alert];
+  XCTAssertEqual(_application.openedURLs.count, 0u);
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -322,20 +338,20 @@ NS_ASSUME_NONNULL_BEGIN
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response =
       @{ @"error" : @"emm_app_verification_required: https://host.domain/path" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"Cancel", @"Connect" ]];
+  [self assertAlert:alert hasActionTitles:@[ _cancelTitle, _connectTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self tapActionTitled:@"Cancel" inAlert:alert];
+  [self tapActionTitled:_cancelTitle inAlert:alert];
+  XCTAssertEqual(_application.openedURLs.count, 0u);
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -348,21 +364,20 @@ NS_ASSUME_NONNULL_BEGIN
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   NSDictionary<NSString *, NSString *> *response =
       @{ @"error" : @"emm_app_verification_required: https://host.domain/path" };
-  [_handler handleErrorFromResponse:response
-                         completion:spy.completion];
+  [_handler handleErrorFromResponse:response completion:spy.completion];
   // The dialog is presented asynchronously on the main queue, so nothing has happened yet.
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
   [self waitForMainQueue];
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
-  [self assertAlert:alert hasActionTitles:@[ @"Cancel", @"Connect" ]];
+  [self assertAlert:alert hasActionTitles:@[ _cancelTitle, _connectTitle ]];
   XCTAssertEqual(spy.callCount, 0);
 
-  [self expectOpenURLString:@"https://host.domain/path" inAction:^() {
-    [self tapActionTitled:@"Connect" inAlert:alert];
+  [self assertOnlyOpenedURLString:@"https://host.domain/path" afterAction:^() {
+    [self tapActionTitled:_connectTitle inAlert:alert];
   }];
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertTrue(spy.handled);
