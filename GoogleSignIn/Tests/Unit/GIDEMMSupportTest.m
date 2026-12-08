@@ -33,6 +33,7 @@
 #import "GoogleSignIn/Sources/GIDEMMAlertPresenter/Fake/GIDFakeEMMAlertPresenter.h"
 #import "GoogleSignIn/Sources/GIDEMMErrorHandler.h"
 #import "GoogleSignIn/Sources/GIDMDMPasscodeState.h"
+#import "GoogleSignIn/Sources/GIDSignInStrings.h"
 #import "GoogleSignIn/Tests/Unit/OIDAuthState+Testing.h"
 #import "GoogleSignIn/Tests/Unit/GIDFailingOIDAuthState.h"
 #import "GoogleSignIn/Tests/Unit/GIDFakeFetcher.h"
@@ -101,9 +102,11 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   GTMAuthSession *authSession = (GTMAuthSession *)user.fetcherAuthorizer;
 #pragma clang diagnostic pop
+  id installedDelegate = authSession.delegate;
+  XCTAssertTrue([installedDelegate isKindOfClass:[GIDEMMSupport class]]);
   authSession.delegate = _emmSupport;
   GIDFakeFetcherService *fakeFetcherService = [[GIDFakeFetcherService alloc]
-                                                initWithAuthorizer:user.fetcherAuthorizer];
+                                                initWithAuthorizer:authSession];
 
   NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:@""]];
   GTMSessionFetcher *fetcher = [fakeFetcherService fetcherWithRequest:request];
@@ -131,14 +134,15 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
 
   UIAlertController *alert = _alertPresenter.presentedAlert;
   XCTAssertNotNil(alert);
-  XCTAssertEqual(_alertPresenter.presentedOverKeyWindow, _application.keyWindow);
+  XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _application.keyWindow);
   XCTAssertNotNil(alert.title);
   XCTAssertNotNil(alert.message);
   XCTAssertEqual(alert.actions.count, 2);
 
   // Pretend to touch the "Cancel" button.
   UIAlertAction *action = alert.actions[0];
-  XCTAssertEqualObjects(action.title, @"Cancel");
+  XCTAssertEqualObjects(action.title,
+                        [GIDSignInStrings localizedStringForKey:@"Cancel" text:@"Cancel"]);
   action.actionHandler(action);
 
   [self waitForExpectations:@[emmErrorExpectation] timeout:1];
@@ -206,7 +210,7 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
 
   NSDictionary *expectedParameters = @{
     kEMMKey : @"xyz",
-    kDeviceOSKey : [NSString stringWithFormat:@"%@ %@", kNewIOSName, [self systemVersion]],
+    kDeviceOSKey : [NSString stringWithFormat:@"%@ %@", kNewIOSName, kSystemVersion],
     kEMMPasscodeInfoKey : [GIDMDMPasscodeState passcodeState].info,
   };
 
@@ -235,9 +239,12 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
   XCTAssertNotNil(alert);
   XCTAssertEqual(alert.actions.count, 2u);
   UIAlertAction *action = alert.actions[0];
-  XCTAssertEqualObjects(action.title, @"Cancel");
+  XCTAssertEqualObjects(action.title,
+                        [GIDSignInStrings localizedStringForKey:@"Cancel" text:@"Cancel"]);
   action.actionHandler(action);
   [self waitForExpectations:@[ called ] timeout:1];
+  XCTAssertNil(_alertPresenter.presentedAlert);
+  XCTAssertEqual(_alertPresenter.dismissCount, 1u);
 }
 
 - (void)testHandleTokenFetchEMMError_errorIsNotEMM {
@@ -384,12 +391,6 @@ static NSString *const kEMMPasscodeInfoKey = @"emm_passcode_info";
                   @"The passcode info key should be present when requested.");
   XCTAssertTrue([stringifiedParameters[kEMMPasscodeInfoKey] isKindOfClass:[NSString class]],
                 @"The passcode info value should be of a NSString type.");
-}
-
-# pragma mark - Helpers
-
-- (NSString *)systemVersion {
-  return kSystemVersion;
 }
 
 @end
