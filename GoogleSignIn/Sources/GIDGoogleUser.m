@@ -117,7 +117,7 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 
 @implementation GIDGoogleUser {
   // The service that performs token refreshes.
-  OIDAuthorizationService *_authorizationService;
+  id<OIDAuthorizationServiceProtocol> _authorizationService;
 
   // A queue for pending token refresh handlers so we don't fire multiple requests in parallel.
   // Access to this ivar should be synchronized.
@@ -357,7 +357,7 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 
 - (instancetype)initWithAuthState:(OIDAuthState *)authState
                       profileData:(nullable GIDProfileData *)profileData
-             authorizationService:(OIDAuthorizationService *)authorizationService {
+             authorizationService:(id<OIDAuthorizationServiceProtocol>)authorizationService {
   self = [super init];
   if (self) {
     // Create the lock object before -updateTokensWithAuthState: below synchronizes on it.

@@ -32,7 +32,8 @@ NS_ASSUME_NONNULL_BEGIN
 @class GIDSignInInternalOptions;
 @class GIDAppCheck;
 @class GIDAuthStateMigration;
-@class OIDAuthorizationService;
+@protocol OIDAuthorizationServiceIOSProtocol;
+@protocol OIDAuthorizationServiceMacProtocol;
 @protocol GTMAuthSessionStore;
 @protocol GTMSessionFetcherServiceProtocol;
 
@@ -100,7 +101,11 @@ API_AVAILABLE(ios(14));
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults
-                 authorizationService:(OIDAuthorizationService *)authorizationService
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
+#elif TARGET_OS_OSX
+                 authorizationService:(id<OIDAuthorizationServiceMacProtocol>)authorizationService
+#endif // TARGET_OS_OSX
                        fetcherService:(nullable id<GTMSessionFetcherServiceProtocol>)fetcherService
     NS_DESIGNATED_INITIALIZER;
 
@@ -111,7 +116,7 @@ API_AVAILABLE(ios(14));
                              appCheck:(GIDAppCheck *)appCheck
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults
-                 authorizationService:(OIDAuthorizationService *)authorizationService
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
                        fetcherService:(nullable id<GTMSessionFetcherServiceProtocol>)fetcherService
 API_AVAILABLE(ios(14));
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
