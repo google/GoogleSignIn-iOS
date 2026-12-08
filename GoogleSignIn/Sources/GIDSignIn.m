@@ -191,7 +191,11 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   // AppAuth external user-agent session state.
   id<OIDExternalUserAgentSession> _currentAuthorizationFlow;
   // AppAuth service for presenting authorization requests and performing token requests.
-  OIDAuthorizationService *_authorizationService;
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  id<OIDAuthorizationServiceIOSProtocol> _authorizationService;
+#elif TARGET_OS_OSX
+  id<OIDAuthorizationServiceMacProtocol> _authorizationService;
+#endif // TARGET_OS_OSX
   // Fetcher service for the SDK's own HTTPS requests.
   id<GTMSessionFetcherServiceProtocol> _fetcherService;
   // Flag to indicate that the auth flow is restarting.
@@ -720,7 +724,11 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults
-                 authorizationService:(OIDAuthorizationService *)authorizationService
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
+#elif TARGET_OS_OSX
+                 authorizationService:(id<OIDAuthorizationServiceMacProtocol>)authorizationService
+#endif // TARGET_OS_OSX
                        fetcherService:
                            (nullable id<GTMSessionFetcherServiceProtocol>)fetcherService {
   self = [super init];
@@ -788,7 +796,7 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
                              appCheck:(GIDAppCheck *)appCheck
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults
-                 authorizationService:(OIDAuthorizationService *)authorizationService
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
                        fetcherService:
                            (nullable id<GTMSessionFetcherServiceProtocol>)fetcherService {
   self = [self initWithKeychainStore:keychainStore

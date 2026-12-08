@@ -82,7 +82,7 @@ typedef void (^GIDGoogleUserCompletion)(GIDGoogleUser *_Nullable user, NSError *
 /// tokens. The designated initializer.
 - (instancetype)initWithAuthState:(OIDAuthState *)authState
                       profileData:(nullable GIDProfileData *)profileData
-             authorizationService:(OIDAuthorizationService *)authorizationService
+             authorizationService:(id<OIDAuthorizationServiceProtocol>)authorizationService
     NS_DESIGNATED_INITIALIZER;
 
 /// Creates an instance with an auth state and profile data, using a new
