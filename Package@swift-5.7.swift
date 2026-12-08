@@ -115,6 +115,7 @@ let package = Package(
         .product(name: "AppAuthTestHelpers", package: "AppAuth"),
         .product(name: "AppCheckCore", package: "AppCheck"),
         .product(name: "GTMAppAuth", package: "GTMAppAuth"),
+        .product(name: "GTMAppAuthTestHelpers", package: "GTMAppAuth"),
         .product(name: "GTMSessionFetcherCore", package: "GTMSessionFetcher"),
         .product(name: "GULMethodSwizzler", package: "GoogleUtilities"),
         .product(name: "GULSwizzlerTestHelpers", package: "GoogleUtilities"),
