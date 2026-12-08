@@ -49,7 +49,7 @@ let package = Package(
       "11.0.0" ..< "13.0.0"),
     .package(
       url: "https://github.com/google/GTMAppAuth.git",
-      from: "6.0.0"),
+      from: "6.1.0"),
     .package(
       url: "https://github.com/google/gtm-session-fetcher.git",
       "3.3.0" ..< "6.0.0"),
