@@ -106,6 +106,7 @@ let package = Package(
         "GoogleSignIn",
         .product(name: "OCMock", package: "ocmock"),
         .product(name: "AppAuth", package: "AppAuth-iOS"),
+        .product(name: "AppAuthTestHelpers", package: "AppAuth-iOS"),
         .product(name: "AppCheckCore", package: "app-check"),
         .product(name: "GTMAppAuth", package: "GTMAppAuth"),
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
