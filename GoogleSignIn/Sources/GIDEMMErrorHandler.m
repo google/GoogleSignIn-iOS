@@ -45,9 +45,9 @@ typedef enum {
 } ErrorCode;
 
 @implementation GIDEMMErrorHandler {
-  // Finds the key window and opens URLs.
+  // The application used to find the key window and open URLs.
   id<GIDApplication> _application;
-  // Shows and hides the remediation alert.
+  // The presenter that shows and hides the remediation alert.
   id<GIDEMMAlertPresenter> _alertPresenter;
   // Whether or not a dialog is pending user interaction.
   BOOL _pendingDialog;
@@ -168,7 +168,7 @@ typedef enum {
   });
 }
 
-// This method is exposed to the unit test.
+// Returns the key window reported by the injected application, or nil if there is none.
 - (nullable UIWindow *)keyWindow {
   return [_application keyWindow];
 }
@@ -263,6 +263,7 @@ typedef enum {
   return alert;
 }
 
+// Asks the injected application to open `url`.
 - (void)openURL:(NSURL *)url {
   [_application openURL:url];
 }
