@@ -118,6 +118,9 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 @implementation GIDGoogleUser {
   // The service that performs token refreshes.
   id<OIDAuthorizationServiceProtocol> _authorizationService;
+  // The sign-in instance that produced this user, or nil for users restored from an archive.
+  // Weak because the sign-in instance owns its current user.
+  __weak GIDSignIn *_signIn;
 
   // A queue for pending token refresh handlers so we don't fire multiple requests in parallel.
   // Access to this ivar should be synchronized.
@@ -316,7 +319,8 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
                   completion:(nullable void (^)(GIDSignInResult *_Nullable signInResult,
                                                 NSError *_Nullable error))completion {
-  if (self != GIDSignIn.sharedInstance.currentUser) {
+  GIDSignIn *signIn = _signIn ?: GIDSignIn.sharedInstance;
+  if (self != signIn.currentUser) {
     NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
                                          code:kGIDSignInErrorCodeMismatchWithCurrentUser
                                      userInfo:nil];
@@ -328,13 +332,13 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
     return;
   }
   
-  [GIDSignIn.sharedInstance addScopes:scopes
+  [signIn addScopes:scopes
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-             presentingViewController:presentingViewController
+      presentingViewController:presentingViewController
 #elif TARGET_OS_OSX
-                     presentingWindow:presentingWindow
+              presentingWindow:presentingWindow
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                           completion:completion];
+                    completion:completion];
 }
 
 #pragma mark - Private Methods
@@ -352,12 +356,23 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
                       profileData:(nullable GIDProfileData *)profileData {
   return [self initWithAuthState:authState
                      profileData:profileData
-            authorizationService:[[OIDAuthorizationService alloc] init]];
+            authorizationService:[[OIDAuthorizationService alloc] init]
+                          signIn:nil];
 }
 
 - (instancetype)initWithAuthState:(OIDAuthState *)authState
                       profileData:(nullable GIDProfileData *)profileData
              authorizationService:(id<OIDAuthorizationServiceProtocol>)authorizationService {
+  return [self initWithAuthState:authState
+                     profileData:profileData
+            authorizationService:authorizationService
+                          signIn:nil];
+}
+
+- (instancetype)initWithAuthState:(OIDAuthState *)authState
+                      profileData:(nullable GIDProfileData *)profileData
+             authorizationService:(id<OIDAuthorizationServiceProtocol>)authorizationService
+                           signIn:(nullable GIDSignIn *)signIn {
   self = [super init];
   if (self) {
     // Create the lock object before -updateTokensWithAuthState: below synchronizes on it.
@@ -365,6 +380,7 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 
     _tokenRefreshHandlerQueue = [[NSMutableArray alloc] init];
     _authorizationService = authorizationService;
+    _signIn = signIn;
 
     // Park the profile for the first snapshot, built by -updateTokensWithAuthState: below.
     _pendingProfile = profileData;

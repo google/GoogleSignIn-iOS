@@ -278,7 +278,8 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 
   GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:authState
                                                      profileData:profileData
-                                            authorizationService:_authorizationService];
+                                            authorizationService:_authorizationService
+                                                          signIn:self];
   self.currentUser = user;
   return YES;
 }
@@ -1219,7 +1220,8 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
       } else {
         GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:authState
                                                            profileData:handlerAuthFlow.profileData
-                                                  authorizationService:self->_authorizationService];
+                                                  authorizationService:self->_authorizationService
+                                                                signIn:self];
         self.currentUser = user;
       }
     }
