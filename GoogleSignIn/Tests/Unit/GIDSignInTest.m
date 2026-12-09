@@ -485,6 +485,304 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqual(_authorizationService.tokenRequestCount, 0u);
 }
 
+- (void)testOAuthLogin {
+  GIDGoogleUser *user = [self signInSuccessfully];
+  XCTAssertEqualObjects(_signInResult.serverAuthCode, kServerAuthCode);
+  XCTAssertEqualObjects(user.profile.name, kFatName);
+  XCTAssertEqualObjects(user.profile.givenName, kFatGivenName);
+  XCTAssertEqualObjects(user.profile.familyName, kFatFamilyName);
+  XCTAssertTrue(user.profile.hasImage);
+  GTMAuthSession *savedSession = _authSessionStore.savedAuthSession;
+  XCTAssertNotNil(savedSession);
+  XCTAssertEqualObjects(savedSession.authState.lastTokenResponse.accessToken, kAccessToken);
+
+  NSUInteger tokenRequestCountBefore = _authorizationService.tokenRequestCount;
+  XCTestExpectation *restoreExpectation =
+      [self expectationWithDescription:@"Callback should be called"];
+  __block GIDGoogleUser *restoredUser;
+  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser *_Nullable callbackUser,
+                                                 NSError *_Nullable error) {
+    restoredUser = callbackUser;
+    XCTAssertNil(error, @"should have no error");
+    [restoreExpectation fulfill];
+  }];
+  [self waitForExpectations:@[ restoreExpectation ] timeout:1];
+
+  XCTAssertEqual(restoredUser, user);
+  XCTAssertEqual(_authorizationService.tokenRequestCount, tokenRequestCountBefore);
+  XCTAssertEqual(_authSessionStore.savedAuthSession, savedSession);
+}
+
+- (void)testOAuthLogin_RestoredSignIn {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:@(3600)]];
+
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Restored sign-in completes"];
+  __block GIDGoogleUser *restoredUser;
+  __block NSError *restoredError;
+  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser *_Nullable user,
+                                                 NSError *_Nullable error) {
+    restoredUser = user;
+    restoredError = error;
+    [expectation fulfill];
+  }];
+
+  [self waitForExpectations:@[ expectation ] timeout:1];
+  XCTAssertNil(restoredError);
+  XCTAssertNotNil(_signIn.currentUser);
+  XCTAssertEqual(_signIn.currentUser, restoredUser);
+  XCTAssertEqual(_authorizationService.tokenRequestCount, 0u);
+}
+
+- (void)testOAuthLogin_RestoredSignInOldAccessToken {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:@(300)]];
+
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Restored sign-in completes"];
+  __block GIDGoogleUser *restoredUser;
+  __block NSError *restoredError;
+  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser *_Nullable user,
+                                                 NSError *_Nullable error) {
+    restoredUser = user;
+    restoredError = error;
+    [expectation fulfill];
+  }];
+
+  XCTAssertNotNil(_authorizationService.lastTokenRequest);
+  XCTAssertEqualObjects(_authorizationService.lastTokenRequest.grantType,
+                        OIDGrantTypeRefreshToken);
+  XCTAssertEqualObjects(_authorizationService.lastTokenRequest.refreshToken, kRefreshToken);
+
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:@(3600)];
+  [self waitForExpectations:@[ expectation ] timeout:1];
+
+  XCTAssertNil(restoredError);
+  XCTAssertNotNil(_signIn.currentUser);
+  XCTAssertEqual(_signIn.currentUser, restoredUser);
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+}
+
+- (void)testOAuthLogin_AdditionalScopes {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  NSString *expectedScopeString = [@[ @"email", @"profile" ] componentsJoinedByString:@" "];
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+
+  [self resetSignIn];
+  [self startSignInWithHint:_hint additionalScopes:@[ kScope ] nonce:nil claims:nil];
+  expectedScopeString = [@[ kScope, @"email", @"profile" ] componentsJoinedByString:@" "];
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+
+  [self resetSignIn];
+  [self startSignInWithHint:_hint additionalScopes:@[ kScope, kScope2 ] nonce:nil claims:nil];
+  expectedScopeString = [@[ kScope, kScope2, @"email", @"profile" ] componentsJoinedByString:@" "];
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+}
+
+- (void)testOAuthLogin_WithAuthTimeClaim_FormatsParametersCorrectly {
+  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
+  GIDClaim *essentialAuthTimeClaim = [GIDClaim essentialAuthTimeClaim];
+
+  [self startSignInWithHint:_hint
+           additionalScopes:nil
+                      nonce:nil
+                     claims:[NSSet setWithObject:essentialAuthTimeClaim]];
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"claims"],
+                        kEssentialAuthTimeClaimJsonString,
+                        @"Claims JSON should be correctly formatted");
+
+  [self resetSignIn];
+  [self startSignInWithHint:_hint
+           additionalScopes:nil
+                      nonce:nil
+                     claims:[NSSet setWithObject:authTimeClaim]];
+  NSDictionary<NSString *, NSObject *> *authParams =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(authParams[@"claims"],
+                        kNonEssentialAuthTimeClaimJsonString,
+                        @"Claims JSON should be correctly formatted");
+}
+
+- (void)testOAuthLogin_WithAMRClaim_FormatsParametersCorrectly {
+  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
+  GIDClaim *essentialAMRClaim = [GIDClaim essentialAMRClaim];
+
+  [self startSignInWithHint:_hint
+           additionalScopes:nil
+                      nonce:nil
+                     claims:[NSSet setWithObject:essentialAMRClaim]];
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"claims"],
+                        kEssentialAMRClaimJsonString,
+                        @"Claims JSON should be correctly formatted");
+
+  [self resetSignIn];
+  [self startSignInWithHint:_hint
+           additionalScopes:nil
+                      nonce:nil
+                     claims:[NSSet setWithObject:AMRClaim]];
+  NSDictionary<NSString *, NSObject *> *authParams =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(authParams[@"claims"],
+                        kNonEssentialAMRClaimJsonString,
+                        @"Claims JSON should be correctly formatted");
+}
+
+- (void)testOAuthLogin_WithMultipleClaims_FormatsParametersCorrectly {
+  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
+  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
+  NSSet<GIDClaim *> *claims = [NSSet setWithArray:@[ authTimeClaim, AMRClaim ]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:claims];
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"claims"],
+                        kMultipleClaimsJsonString,
+                        @"Claims JSON should be correctly formatted");
+}
+
+- (void)testOAuthLogin_WithMultipleClaims_ReturnsIdTokenWithCorrectClaims {
+  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
+  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
+  NSSet<GIDClaim *> *claims = [NSSet setWithArray:@[ authTimeClaim, AMRClaim ]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:claims];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:[OIDTokenResponse fatIDTokenWithClaims]
+                          accessToken:kAccessToken
+                            expiresIn:nil];
+  [self waitForCompletion];
+
+  XCTAssertNotNil(_signIn.currentUser,
+                  @"The currentUser should not be nil after a successful sign-in.");
+  NSString *idTokenString = _signIn.currentUser.idToken.tokenString;
+  XCTAssertNotNil(idTokenString, @"ID token string should not be nil.");
+  NSArray<NSString *> *components = [idTokenString componentsSeparatedByString:@"."];
+  XCTAssertEqual(components.count, 3u, @"JWT should have 3 parts.");
+  NSData *payloadData = [[NSData alloc]
+      initWithBase64EncodedString:components[1]
+                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  NSDictionary<NSString *, id> *receivedClaims =
+      [NSJSONSerialization JSONObjectWithData:payloadData
+                                      options:0
+                                        error:nil];
+  XCTAssertEqualObjects(receivedClaims[@"auth_time"],
+                        kAuthTime,
+                        @"The 'auth_time' claim should be present and correct.");
+  XCTAssertEqualObjects(receivedClaims[@"amr"],
+                        [OIDTokenResponse stubbedAMRValues],
+                        @"The 'amr' claim should be present and correct.");
+}
+
+- (void)testAddScopes {
+  GIDGoogleUser *originalUser = [self signInSuccessfully];
+  GTMAuthSession *initialSession = _authSessionStore.savedAuthSession;
+  XCTAssertNotNil(initialSession);
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  __block GIDSignInResult *addScopesResult;
+  __block NSError *addScopesError;
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  [_signIn addScopes:@[ kNewScope ]
+      presentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+  [_signIn addScopes:@[ kNewScope ]
+              presentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    addScopesResult = signInResult;
+    addScopesError = error;
+    [addScopesExpectation fulfill];
+  }];
+
+  OIDAuthorizationRequest *authRequest = _authorizationService.lastAuthorizationRequest;
+  XCTAssertNotNil(authRequest);
+  XCTAssertEqualObjects(authRequest.additionalParameters[@"login_hint"], kFatEmail);
+  NSSet<NSString *> *requestedScopes =
+      [NSSet setWithArray:[authRequest.scope componentsSeparatedByString:@" "]];
+  NSSet<NSString *> *expectedScopes =
+      [NSSet setWithObjects:kNewScope, OIDAuthorizationRequestTestingScope2, nil];
+  XCTAssertEqualObjects(requestedScopes, expectedScopes);
+
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+
+  XCTAssertNil(addScopesError);
+  XCTAssertNotNil(addScopesResult);
+  XCTAssertEqual(addScopesResult.user, originalUser);
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+  XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
+}
+
+- (void)testAddScopes_WithPreviouslyRequestedClaims {
+  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
+  [self startSignInWithHint:_hint
+           additionalScopes:nil
+                      nonce:nil
+                     claims:[NSSet setWithObject:authTimeClaim]];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+  GIDGoogleUser *originalUser = _signIn.currentUser;
+  XCTAssertNotNil(originalUser);
+  GTMAuthSession *initialSession = _authSessionStore.savedAuthSession;
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  __block GIDSignInResult *addScopesResult;
+  __block NSError *addScopesError;
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  [_signIn addScopes:@[ kNewScope ]
+      presentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+  [_signIn addScopes:@[ kNewScope ]
+              presentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    addScopesResult = signInResult;
+    addScopesError = error;
+    [addScopesExpectation fulfill];
+  }];
+
+  OIDAuthorizationRequest *authRequest = _authorizationService.lastAuthorizationRequest;
+  XCTAssertNotNil(authRequest);
+  XCTAssertEqualObjects(authRequest.additionalParameters[@"login_hint"], kFatEmail);
+  NSSet<NSString *> *requestedScopes =
+      [NSSet setWithArray:[authRequest.scope componentsSeparatedByString:@" "]];
+  NSSet<NSString *> *expectedScopes =
+      [NSSet setWithObjects:kNewScope, OIDAuthorizationRequestTestingScope2, nil];
+  XCTAssertEqualObjects(requestedScopes, expectedScopes);
+  XCTAssertEqualObjects(authRequest.additionalParameters[@"claims"],
+                        kNonEssentialAuthTimeClaimJsonString,
+                        @"Claims JSON should be correctly formatted");
+
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+
+  XCTAssertNil(addScopesError);
+  XCTAssertEqual(addScopesResult.user, originalUser);
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+  XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
+}
+
 #pragma mark - Helpers
 
 // Recreates `_signIn` and resets the shared completion recording state.
@@ -541,6 +839,120 @@ static NSString *const kMultipleClaimsJsonString =
   GTMAuthSession *session = [[GTMAuthSession alloc] initWithAuthState:authState];
   _authSessionStore.savedAuthSession = session;
   return session;
+}
+
+// Starts an interactive sign-in with the given options and asserts that the fake service
+// received the request.
+- (void)startSignInWithHint:(nullable NSString *)hint
+           additionalScopes:(nullable NSArray<NSString *> *)additionalScopes
+                      nonce:(nullable NSString *)nonce
+                     claims:(nullable NSSet<GIDClaim *> *)claims {
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  [_signIn signInWithPresentingViewController:_presentingViewController
+                                         hint:hint
+                             additionalScopes:additionalScopes
+                                        nonce:nonce
+                                       claims:claims
+                                   completion:_completion];
+#elif TARGET_OS_OSX
+  [_signIn signInWithPresentingWindow:_presentingWindow
+                                 hint:hint
+                     additionalScopes:additionalScopes
+                                nonce:nonce
+                               claims:claims
+                           completion:_completion];
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+
+  XCTAssertNotNil(_authorizationService.lastAuthorizationRequest);
+  XCTAssertNotNil(_authorizationService.lastAuthorizationCallback);
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  XCTAssertTrue([_authorizationService.lastAuthorizationExternalUserAgent
+      isKindOfClass:[OIDExternalUserAgentIOS class]]);
+  XCTAssertEqual(
+      ((OIDExternalUserAgentIOS *)_authorizationService.lastAuthorizationExternalUserAgent)
+          .presentingViewController,
+      _presentingViewController);
+#elif TARGET_OS_OSX
+  XCTAssertTrue([_authorizationService.lastAuthorizationExternalUserAgent
+      isKindOfClass:[OIDExternalUserAgentMac class]]);
+  XCTAssertEqual(
+      ((OIDExternalUserAgentMac *)_authorizationService.lastAuthorizationExternalUserAgent)
+          .presentingWindow,
+      _presentingWindow);
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"include_granted_scopes"], @"true");
+  XCTAssertEqualObjects(params[kSDKVersionLoggingParameter], [GIDSignInPreferences sdkVersion]);
+  XCTAssertEqualObjects(params[kEnvironmentLoggingParameter], [GIDSignInPreferences environment]);
+}
+
+// Completes the pending authorization request with a response built from the arguments.
+- (void)finishAuthorizationWithAdditionalParameters:
+            (nullable NSDictionary<NSString *, NSString *> *)additionalParameters
+                                              nonce:(nullable NSString *)nonce
+                                        errorString:(nullable NSString *)errorString {
+  OIDAuthorizationResponse *testResponse =
+      [OIDAuthorizationResponse testInstanceWithAdditionalParameters:additionalParameters
+                                                               nonce:nonce
+                                                         errorString:errorString];
+  NSMutableDictionary<NSString *, NSObject<NSCopying> *> *parameters =
+      [NSMutableDictionary dictionary];
+  if (testResponse.authorizationCode) {
+    parameters[@"code"] = testResponse.authorizationCode;
+  }
+  if (testResponse.state) {
+    parameters[@"state"] = testResponse.state;
+  }
+  if (testResponse.tokenType) {
+    parameters[@"token_type"] = testResponse.tokenType;
+  }
+  if (testResponse.additionalParameters) {
+    [parameters addEntriesFromDictionary:testResponse.additionalParameters];
+  }
+  OIDAuthorizationRequest *request =
+      _authorizationService.lastAuthorizationRequest ?: testResponse.request;
+  OIDAuthorizationResponse *response =
+      [[OIDAuthorizationResponse alloc] initWithRequest:request parameters:parameters];
+  _authorizationService.lastAuthorizationCallback(response, nil);
+}
+
+// Completes the pending token request with a response built from the arguments.
+- (void)finishTokenRequestWithIDToken:(nullable NSString *)idToken
+                          accessToken:(NSString *)accessToken
+                            expiresIn:(nullable NSNumber *)expiresIn {
+  XCTAssertNotNil(_authorizationService.lastTokenRequest);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  OIDTokenResponse *response =
+      [OIDTokenResponse testInstanceWithIDToken:idToken ?: [self freshFatIDToken]
+                                    accessToken:accessToken
+                                      expiresIn:expiresIn
+                                   refreshToken:kRefreshToken
+                                   tokenRequest:_authorizationService.lastTokenRequest];
+  _authorizationService.lastTokenCallback(response, nil);
+}
+
+// Waits for the sign-in completion to be called on the main queue.
+- (void)waitForCompletion {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+  while (!_completionCalled && [deadline timeIntervalSinceNow] > 0) {
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  XCTAssertTrue(_completionCalled, @"the sign-in completion was not called within 1s");
+}
+
+// Runs the full happy path (start, authorize, exchange the code for the fat ID token, wait) and
+// returns the signed-in user.
+- (GIDGoogleUser *)signInSuccessfully {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+  XCTAssertNil(_authError);
+  XCTAssertNotNil(_signIn.currentUser);
+  return _signIn.currentUser;
 }
 
 @end
@@ -748,426 +1160,6 @@ static NSString *const kMultipleClaimsJsonString =
 }
 
 #pragma mark - Tests
-
-- (void)testOAuthLogin {
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-}
-
-- (void)testOAuthLogin_RestoredSignIn {
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:YES
-                     oldAccessToken:NO
-                        modalCancel:NO];
-}
-
-- (void)testOAuthLogin_RestoredSignInOldAccessToken {
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:YES
-                     oldAccessToken:YES
-                        modalCancel:NO];
-}
-
-- (void)testOAuthLogin_AdditionalScopes {
-  NSString *expectedScopeString;
-
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:YES
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:nil];
-
-  expectedScopeString = [@[ @"email", @"profile" ] componentsJoinedByString:@" "];
-  XCTAssertEqualObjects(_savedAuthorizationRequest.scope, expectedScopeString);
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:YES
-                   additionalScopes:@[ kScope ]
-                        manualNonce:nil
-                             claims:nil];
-
-  expectedScopeString = [@[ kScope, @"email", @"profile" ] componentsJoinedByString:@" "];
-  XCTAssertEqualObjects(_savedAuthorizationRequest.scope, expectedScopeString);
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:YES
-                   additionalScopes:@[ kScope, kScope2 ]
-                        manualNonce:nil
-                             claims:nil];
-
-  expectedScopeString = [@[ kScope, kScope2, @"email", @"profile" ] componentsJoinedByString:@" "];
-  XCTAssertEqualObjects(_savedAuthorizationRequest.scope, expectedScopeString);
-}
-
-- (void)testOAuthLogin_WithAuthTimeClaim_FormatsParametersCorrectly {
-  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
-  GIDClaim *essentialAuthTimeClaim = [GIDClaim essentialAuthTimeClaim];
-
-  OCMStub([_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-          ).andDo(^(NSInvocation *invocation){
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:[NSSet setWithObject:essentialAuthTimeClaim]];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kEssentialAuthTimeClaimJsonString,
-                        @"Claims JSON should be correctly formatted");
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:[NSSet setWithObject:authTimeClaim]];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kNonEssentialAuthTimeClaimJsonString,
-                        @"Claims JSON should be correctly formatted");
-}
-
-- (void)testOAuthLogin_WithAMRClaim_FormatsParametersCorrectly {
-  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
-  GIDClaim *essentialAMRClaim = [GIDClaim essentialAMRClaim];
-
-  OCMStub([_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-          ).andDo(^(NSInvocation *invocation){
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:[NSSet setWithObject:essentialAMRClaim]];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kEssentialAMRClaimJsonString,
-                        @"Claims JSON should be correctly formatted");
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:[NSSet setWithObject:AMRClaim]];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kNonEssentialAMRClaimJsonString,
-                        @"Claims JSON should be correctly formatted");
-}
-
-- (void)testOAuthLogin_WithMultipleClaims_FormatsParametersCorrectly {
-  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
-  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
-  NSSet *claims = [NSSet setWithArray:@[authTimeClaim, AMRClaim]];
-
-  OCMStub([_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-          ).andDo(^(NSInvocation *invocation){
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:claims];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kMultipleClaimsJsonString,
-                        @"Claims JSON should be correctly formatted");
-}
-
-- (void)testOAuthLogin_WithMultipleClaims_ReturnsIdTokenWithCorrectClaims {
-  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
-  GIDClaim *AMRClaim = [GIDClaim AMRClaim];
-  NSSet *claims = [NSSet setWithArray:@[authTimeClaim, AMRClaim]];
-
-  OCMStub([_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-          ).andDo(^(NSInvocation *invocation){
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:claims];
-
-  XCTAssertNotNil(_signIn.currentUser, @"The currentUser should not be nil after a successful sign-in.");
-  NSString *idTokenString = _signIn.currentUser.idToken.tokenString;
-  XCTAssertNotNil(idTokenString, @"ID token string should not be nil.");
-  NSArray<NSString *> *components = [idTokenString componentsSeparatedByString:@"."];
-  XCTAssertEqual(components.count, 3, @"JWT should have 3 parts.");
-  NSData *payloadData = [[NSData alloc]
-      initWithBase64EncodedString:components[1]
-                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
-  NSDictionary *receivedClaims = [NSJSONSerialization JSONObjectWithData:payloadData options:0 error:nil];
-  XCTAssertEqualObjects(receivedClaims[@"auth_time"],
-                        kAuthTime,
-                        @"The 'auth_time' claim should be present and correct.");
-  XCTAssertEqualObjects(receivedClaims[@"amr"],
-                        [OIDTokenResponse stubbedAMRValues],
-                        @"The 'amr' claim should be present and correct.");
-}
-
-- (void)testAddScopes {
-  // Restore the previous sign-in account. This is the preparation for adding scopes.
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:YES
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  XCTAssertNotNil(_signIn.currentUser);
-
-  id profile = OCMStrictClassMock([GIDProfileData class]);
-  OCMStub([profile email]).andReturn(kUserEmail);
-
-  // Mock for the method `addScopes`.
-  GIDConfiguration *configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
-                                                                serverClientID:nil
-                                                                  hostedDomain:nil
-                                                                   openIDRealm:kOpenIDRealm];
-  OCMStub([_user configuration]).andReturn(configuration);
-  OCMStub([_user profile]).andReturn(profile);
-  OCMStub([_user grantedScopes]).andReturn(@[kGrantedScope]);
-  OCMStub([_user authState]).andReturn(_authState);
-
-  [self OAuthLoginWithAddScopesFlow:YES
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSArray<NSString *> *grantedScopes;
-  NSString *grantedScopeString = _savedAuthorizationRequest.scope;
-
-  if (grantedScopeString) {
-    grantedScopeString = [grantedScopeString stringByTrimmingCharactersInSet:
-        [NSCharacterSet whitespaceCharacterSet]];
-    // Tokenize with space as a delimiter.
-    NSMutableArray<NSString *> *parsedScopes =
-        [[grantedScopeString componentsSeparatedByString:@" "] mutableCopy];
-    // Remove empty strings.
-    [parsedScopes removeObject:@""];
-    grantedScopes = [parsedScopes copy];
-  }
-
-  NSArray<NSString *> *expectedScopes = @[kNewScope, kGrantedScope];
-  XCTAssertEqualObjects(grantedScopes, expectedScopes);
-
-  [_user verify];
-  [profile verify];
-  [profile stopMocking];
-}
-
-- (void)testAddScopes_WithPreviouslyRequestedClaims {
-  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
-  // Restore the previous sign-in account. This is the preparation for adding scopes.
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:[NSSet setWithObject:authTimeClaim]];
-
-  XCTAssertNotNil(_signIn.currentUser);
-
-  id profile = OCMStrictClassMock([GIDProfileData class]);
-  OCMStub([profile email]).andReturn(kUserEmail);
-
-  GIDConfiguration *configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
-                                                                serverClientID:nil
-                                                                  hostedDomain:nil
-                                                                   openIDRealm:kOpenIDRealm];
-  OCMStub([_user configuration]).andReturn(configuration);
-  OCMStub([_user profile]).andReturn(profile);
-  OCMStub([_user grantedScopes]).andReturn(@[kGrantedScope]);
-  OCMStub([_user authState]).andReturn(_authState);
-
-  [self OAuthLoginWithAddScopesFlow:YES
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:YES
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSArray<NSString *> *grantedScopes;
-  NSString *grantedScopeString = _savedAuthorizationRequest.scope;
-
-  if (grantedScopeString) {
-    NSCharacterSet *whiteSpaceChars = [NSCharacterSet whitespaceCharacterSet];
-    grantedScopeString =
-        [grantedScopeString stringByTrimmingCharactersInSet:whiteSpaceChars];
-    NSMutableArray<NSString *> *parsedScopes =
-        [[grantedScopeString componentsSeparatedByString:@" "] mutableCopy];
-    [parsedScopes removeObject:@""];
-    grantedScopes = [parsedScopes copy];
-  }
-
-  NSArray<NSString *> *expectedScopes = @[kNewScope, kGrantedScope];
-  XCTAssertEqualObjects(grantedScopes, expectedScopes);
-  XCTAssertEqualObjects(_savedAuthorizationRequest.additionalParameters[@"claims"],
-                        kNonEssentialAuthTimeClaimJsonString,
-                        @"Claims JSON should be correctly formatted");
-
-  [_user verify];
-  [profile verify];
-}
 
 - (void)testOpenIDRealm {
   _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
