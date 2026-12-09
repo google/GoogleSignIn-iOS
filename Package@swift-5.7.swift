@@ -44,7 +44,7 @@ let package = Package(
     .package(
       name: "AppAuth",
       url: "https://github.com/openid/AppAuth-iOS.git",
-      from: "3.0.0"),
+      from: "3.1.0"),
     .package(
       name: "AppCheck",
       url: "https://github.com/google/app-check.git",
