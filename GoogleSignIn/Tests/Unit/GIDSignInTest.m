@@ -80,89 +80,30 @@
 #import <OCMock/OCMock.h>
 #endif
 
-// Create a BLOCK to store the actual address for arg in param.
-#define SAVE_TO_ARG_BLOCK(param) [OCMArg checkWithBlock:^(id arg) {\
-    param = arg;\
-    return YES;\
-}]
-
-#define COPY_TO_ARG_BLOCK(param) [OCMArg checkWithBlock:^(id arg) {\
-    param = [arg copy];\
-    return YES;\
-}]
-
 /// `NSUserDefaults` suite name for testing with `GIDAppCheck`.
 static NSString *const kUserDefaultsSuiteName = @"GIDAppCheckKeySuiteName";
 
-static NSString * const kFakeGaiaID = @"123456789";
-static NSString * const kFakeIDToken = @"FakeIDToken";
 static NSString * const kClientId = @"FakeClientID";
-static NSString * const kDotReversedClientId = @"FakeClientID";
-static NSString * const kClientId2 = @"FakeClientID2";
 static NSString * const kServerClientId = @"FakeServerClientID";
-static NSString * const kLanguage = @"FakeLanguage";
 static NSString * const kScope = @"FakeScope";
 static NSString * const kScope2 = @"FakeScope2";
-static NSString * const kAuthCode = @"FakeAuthCode";
-static NSString * const kKeychainName = @"auth";
 static NSString * const kUserEmail = @"FakeUserEmail";
-static NSString * const kVerifier = @"FakeVerifier";
 static NSString * const kOpenIDRealm = @"FakeRealm";
 static NSString * const kFakeHostedDomain = @"fakehosteddomain.com";
-static NSString * const kFakeUserName = @"fake username";
-static NSString * const kFakeUserGivenName = @"fake";
-static NSString * const kFakeUserFamilyName = @"username";
-static NSString * const kFakeUserPictureURL = @"fake_user_picture_url";
 
 static NSString * const kContinueURL = @"com.google.UnitTests:/oauth2callback";
-static NSString * const kContinueURLWithClientID = @"FakeClientID:/oauth2callback";
 static NSString * const kWrongSchemeURL = @"wrong.app:/oauth2callback";
 static NSString * const kWrongPathURL = @"com.google.UnitTests:/wrong_path";
 
 static NSString * const kEMMRestartAuthURL =
      @"com.google.UnitTests:///emmcallback?action=restart_auth";
-static NSString * const kEMMWrongPathURL =
-     @"com.google.UnitTests:///unknowcallback?action=restart_auth";
-static NSString * const kEMMWrongActionURL =
-     @"com.google.UnitTests:///emmcallback?action=unrecognized";
-static NSString * const kDevicePolicyAppBundleID = @"com.google.DevicePolicy";
 
-static NSString * const kFingerprintKeychainName = @"fingerprint";
-static NSString * const kVerifierKeychainName = @"verifier";
-static NSString * const kVerifierKey = @"verifier";
 static NSString * const kOpenIDRealmKey = @"openid.realm";
-static NSString * const kSavedKeychainServiceName = @"saved-keychain";
-static NSString * const kKeychainAccountName = @"GooglePlus";
-static NSString * const kUserNameKey = @"name";
-static NSString * const kUserGivenNameKey = @"givenName";
-static NSString * const kUserFamilyNameKey = @"familyName";
-static NSString * const kUserImageKey = @"picture";
-static NSString * const kAppName = @"UnitTests";
-static NSString * const kUserIDKey = @"userID";
-static NSString * const kHostedDomainKey = @"hostedDomain";
-static NSString * const kIDTokenExpirationKey = @"idTokenExp";
-static NSString * const kScopeKey = @"scope";
-
-// Basic profile (Fat ID Token / userinfo endpoint) keys
-static NSString *const kBasicProfilePictureKey = @"picture";
-static NSString *const kBasicProfileNameKey = @"name";
-static NSString *const kBasicProfileGivenNameKey = @"given_name";
-static NSString *const kBasicProfileFamilyNameKey = @"family_name";
-
-static NSString * const kCustomKeychainName = @"CUSTOM_KEYCHAIN_NAME";
-static NSString * const kAddActivity = @"http://schemas.google.com/AddActivity";
 static NSString * const kErrorDomain = @"ERROR_DOMAIN";
 static NSInteger const kErrorCode = 212;
 
-static NSString *const kDriveScope = @"https://www.googleapis.com/auth/drive";
-
-static NSString *const kTokenURL = @"https://oauth2.googleapis.com/token";
-
-static NSString *const kFakeURL = @"http://foo.com";
-
 static NSString *const kEMMSupport = @"1";
 
-static NSString *const kGrantedScope = @"grantedScope";
 static NSString *const kNewScope = @"newScope";
 
 static NSString *const kEssentialAuthTimeClaimJsonString =
@@ -1022,6 +963,499 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqualObjects(_authorizationService.lastAuthorizationSession.lastResumedURL, continueURL);
 }
 
+#pragma mark - Test Fresh Install
+
+- (void)testFreshInstall_removesKeychainEntries {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+
+  // Simulate that the app has been deleted and the key removed from the test user defaults.
+  [_testUserDefaults removeObjectForKey:kAppHasRunBeforeKey];
+  // Initialization should check `isFreshInstall`.
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+  // If `isFreshInstall`, keychain entries should be removed.
+  XCTAssertNotNil(signIn);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
+}
+
+#pragma mark - Tests - disconnectWithCallback:
+
+// Verifies disconnect calls callback with no errors if access token is present.
+- (void)testDisconnect_accessToken {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  XCTestExpectation *accessTokenExpectation =
+      [self expectationWithDescription:@"Callback called with nil error"];
+  [_signIn disconnectWithCompletion:^(NSError *_Nullable error) {
+    if (error == nil) {
+      [accessTokenExpectation fulfill];
+    }
+  }];
+  [self verifyAndRevokeToken:kAccessToken
+                 hasCallback:YES
+      waitingForExpectations:@[ accessTokenExpectation ]];
+}
+
+// Verifies disconnect if access token is present.
+- (void)testDisconnectNoCallback_accessToken {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+  [self verifyAndRevokeToken:kAccessToken hasCallback:NO waitingForExpectations:@[]];
+}
+
+// Verifies a token containing characters that are reserved in a URL query is percent-encoded
+// in the revoke URL, so that it arrives at the server intact.
+- (void)testDisconnectNoCallback_tokenWithReservedCharacters {
+  NSString *tokenWithReservedCharacters = @"token&with=reserved#characters";
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:tokenWithReservedCharacters
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+  [self verifyAndRevokeToken:tokenWithReservedCharacters
+                 hasCallback:NO
+      waitingForExpectations:@[]];
+}
+
+// OAuth parameters use application/x-www-form-urlencoded (RFC 6749 Appendix B), where "+"
+// means a space, so a literal "+" in a token is sent as "%2B" even though RFC 3986
+// would permit it unescaped in a query.
+- (void)testDisconnectNoCallback_tokenWithPlusCharacter {
+  NSString *tokenWithPlusCharacter = @"token+with+plus";
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:tokenWithPlusCharacter
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+
+  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
+  NSURL *url = [self fetchedURL];
+  XCTAssertEqualObjects([url scheme], @"https", @"scheme must match");
+  XCTAssertEqualObjects([url host], @"accounts.google.com", @"host must match");
+  XCTAssertEqualObjects([url path], @"/o/oauth2/revoke", @"path must match");
+
+  NSString *query = [[self fetchedURL] query];
+  XCTAssertTrue([query containsString:@"token=token%2Bwith%2Bplus"],
+                @"'+' should be percent-encoded in the query string");
+  XCTAssertFalse([query containsString:@"token=token+with+plus"],
+                 @"'+' should not be literal in the query string");
+
+  NSURLComponents *components =
+      [NSURLComponents componentsWithURL:[self fetchedURL] resolvingAgainstBaseURL:NO];
+  NSURLQueryItem *tokenItem;
+  for (NSURLQueryItem *item in components.queryItems) {
+    if ([item.name isEqualToString:@"token"]) {
+      tokenItem = item;
+      break;
+    }
+  }
+  XCTAssertEqualObjects(tokenItem.value, tokenWithPlusCharacter);
+
+  [self didFetch:nil error:nil];
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should clear saved keychain name");
+}
+
+// Guard the "+" to "%2B" rewrite, which is only safe if a space encodes as "%20", never as "+".
+// Whilst this is technically testing Foundation behaviour, it's undocumented behaviour.
+- (void)testDisconnectNoCallback_tokenWithSpace {
+  NSString *tokenWithSpace = @"token with space";
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:tokenWithSpace
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+
+  NSString *query = [[self fetchedURL] query];
+  XCTAssertTrue([query containsString:@"token=token%20with%20space"],
+                @"a space should be percent-encoded in the query string");
+  XCTAssertFalse([query containsString:@"+"], @"a space should never be encoded as '+'");
+
+  [self didFetch:nil error:nil];
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should clear saved keychain name");
+}
+
+// Round-trip the revoke URL through OIDURLQueryComponent, a pretend server, to check "+" survives.
+- (void)testDisconnectNoCallback_tokenWithPlusCharacterFormDecoded {
+  NSString *tokenWithPlusCharacter = @"token+with+plus";
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:tokenWithPlusCharacter
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+
+  [self verifyAndRevokeToken:tokenWithPlusCharacter
+                 hasCallback:NO
+      waitingForExpectations:@[]];
+}
+
+// Verifies disconnect calls callback with no errors if refresh token is present.
+- (void)testDisconnect_refreshToken {
+  OIDTokenResponse *tokenResponse =
+      [[OIDTokenResponse alloc] initWithRequest:[OIDTokenRequest testInstance]
+                                     parameters:@{
+                                       @"refresh_token" : kRefreshToken,
+                                       @"token_type" : @"Bearer",
+                                     }];
+  [self storeSessionWithAuthState:[OIDAuthState testInstanceWithTokenResponse:tokenResponse]];
+  XCTestExpectation *refreshTokenExpectation =
+      [self expectationWithDescription:@"Callback called with nil error"];
+  [_signIn disconnectWithCompletion:^(NSError *_Nullable error) {
+    if (error == nil) {
+      [refreshTokenExpectation fulfill];
+    }
+  }];
+  [self verifyAndRevokeToken:kRefreshToken
+                 hasCallback:YES
+      waitingForExpectations:@[ refreshTokenExpectation ]];
+}
+
+// Verifies disconnect errors are passed along to the callback.
+- (void)testDisconnect_errors {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  XCTestExpectation *errorExpectation =
+      [self expectationWithDescription:@"Callback called with an error"];
+  [_signIn disconnectWithCompletion:^(NSError *_Nullable error) {
+    if (error != nil) {
+      [errorExpectation fulfill];
+    }
+  }];
+  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
+  // Emulate result back from server.
+  NSError *error = [self error];
+  [self didFetch:nil error:error];
+  [self waitForExpectations:@[ errorExpectation ] timeout:1];
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+}
+
+// Verifies disconnect with errors.
+- (void)testDisconnectNoCallback_errors {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  [_signIn disconnectWithCompletion:nil];
+  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
+  // Emulate result back from server.
+  NSError *error = [self error];
+  [self didFetch:nil error:error];
+  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+}
+
+// Verifies disconnect calls callback with no errors and clears keychain if no tokens are present.
+- (void)testDisconnect_noTokens {
+  OIDAuthState *authState =
+      [[OIDAuthState alloc] initWithAuthorizationResponse:[OIDAuthorizationResponse testInstance]];
+  [self storeSessionWithAuthState:authState];
+  XCTestExpectation *noTokensExpectation =
+      [self expectationWithDescription:@"Callback called with nil error"];
+  [_signIn disconnectWithCompletion:^(NSError *_Nullable error) {
+    if (error == nil) {
+      [noTokensExpectation fulfill];
+    }
+  }];
+  [self waitForExpectations:@[ noTokensExpectation ] timeout:1];
+  XCTAssertFalse([self isFetcherStarted], @"should not fetch");
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"keychain should be removed");
+}
+
+// Verifies disconnect clears keychain if no tokens are present.
+- (void)testDisconnectNoCallback_noTokens {
+  OIDAuthState *authState =
+      [[OIDAuthState alloc] initWithAuthorizationResponse:[OIDAuthorizationResponse testInstance]];
+  [self storeSessionWithAuthState:authState];
+  [_signIn disconnectWithCompletion:nil];
+  XCTAssertFalse([self isFetcherStarted], @"should not fetch");
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"keychain should be removed");
+}
+
+- (void)testPresentingViewControllerException {
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  _presentingViewController = nil;
+#elif TARGET_OS_OSX
+  _presentingWindow = nil;
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  XCTAssertThrows([_signIn signInWithPresentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+  XCTAssertThrows([_signIn signInWithPresentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                                                 hint:_hint
+                                           completion:_completion]);
+}
+
+- (void)testClientIDMissingException {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnonnull"
+  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:nil];
+#pragma GCC diagnostic pop
+  BOOL threw = NO;
+  @try {
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+    [_signIn signInWithPresentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+    [_signIn signInWithPresentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                             completion:nil];
+  } @catch (NSException *exception) {
+    threw = YES;
+    XCTAssertEqualObjects(exception.description,
+                          @"You must specify |clientID| in |GIDConfiguration|");
+  } @finally {
+  }
+  XCTAssert(threw);
+}
+
+- (void)testSchemesNotSupportedException {
+  [_fakeMainBundle fakeMissingAllSchemes];
+  BOOL threw = NO;
+  @try {
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+    [_signIn signInWithPresentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+    [_signIn signInWithPresentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                                   hint:_hint
+                             completion:_completion];
+  } @catch (NSException *exception) {
+    threw = YES;
+    XCTAssertEqualObjects(exception.description,
+                          @"Your app is missing support for the following URL schemes: "
+                          "fakeclientid");
+  } @finally {
+  }
+  XCTAssert(threw);
+}
+
+#pragma mark - Restarting Authentication Tests
+
+// Verifies that URL is not handled if there is no pending sign-in
+- (void)testRequiringPendingSignIn {
+  BOOL result = [_signIn handleURL:[NSURL URLWithString:kEMMRestartAuthURL]];
+  XCTAssertFalse(result);
+}
+
+#pragma mark - EMM tests
+
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+
+- (void)testEmmSupportRequestParameters {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+
+  NSString *systemName = [UIDevice currentDevice].systemName;
+  if ([systemName isEqualToString:@"iPhone OS"]) {
+    systemName = @"iOS";
+  }
+  NSString *expectedOSVersion = [NSString stringWithFormat:@"%@ %@",
+      systemName, [UIDevice currentDevice].systemVersion];
+  NSDictionary<NSString *, NSObject *> *authParams =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  NSDictionary<NSString *, NSString *> *tokenParams =
+      _authorizationService.lastTokenRequest.additionalParameters;
+  if (_isEligibleForEMM) {
+    XCTAssertEqualObjects(authParams[@"emm_support"], kEMMSupport,
+                          @"EMM support should match in auth request");
+    XCTAssertEqualObjects(authParams[@"device_os"], expectedOSVersion,
+                          @"OS version should match in auth request");
+    XCTAssertEqualObjects(tokenParams[@"emm_support"], kEMMSupport,
+                          @"EMM support should match in token request");
+    XCTAssertEqualObjects(tokenParams[@"device_os"],
+                          expectedOSVersion,
+                          @"OS version should match in token request");
+    XCTAssertNil(tokenParams[@"emm_passcode_info"],
+                 @"no passcode info should be in token request");
+  } else {
+    XCTAssertNil(authParams[@"emm_support"],
+                 @"EMM support should not be in auth request for unsupported OS");
+    XCTAssertNil(authParams[@"device_os"],
+                 @"OS version should not be in auth request for unsupported OS");
+    XCTAssertNil(tokenParams[@"emm_support"],
+                 @"EMM support should not be in token request for unsupported OS");
+    XCTAssertNil(tokenParams[@"device_os"],
+                 @"OS version should not be in token request for unsupported OS");
+    XCTAssertNil(tokenParams[@"emm_passcode_info"],
+                 @"passcode info should not be in token request for unsupported OS");
+  }
+}
+
+- (void)testEmmPasscodeInfo {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:
+            [self additionalParametersWithEMMPasscodeInfoRequired:YES claimsAsJSONRequired:NO]
+                                              nonce:nil
+                                        errorString:nil];
+  NSDictionary<NSString *, NSString *> *tokenParams =
+      _authorizationService.lastTokenRequest.additionalParameters;
+  if (_isEligibleForEMM) {
+    XCTAssertNotNil(tokenParams[@"emm_passcode_info"],
+                    @"passcode info should be in token request");
+  } else {
+    XCTAssertNil(tokenParams[@"emm_passcode_info"],
+                 @"passcode info should not be in token request for unsupported OS");
+  }
+}
+
+- (void)testAuthEndpointEMMError {
+  if (!_isEligibleForEMM) {
+    return;
+  }
+
+  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
+  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
+  __block void (^completion)(BOOL handled);
+  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"EMM Specific Error" };
+  [[mockEMMErrorHandler expect]
+      handleErrorFromResponse:callbackParams
+                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
+                     completion = [arg copy];
+                     return YES;
+                   }]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil
+                                              nonce:nil
+                                        errorString:callbackParams[@"error"]];
+
+  [mockEMMErrorHandler verify];
+  [mockEMMErrorHandler stopMocking];
+  XCTAssertNotNil(completion);
+  completion(YES);
+
+  [self waitForCompletion];
+
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertTrue(_completionCalled, @"should call delegate");
+  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
+  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+}
+
+// Verifies that an authorization error the EMM handler declines is reported as unknown.
+- (void)testAuthEndpointEMMError_NotHandled {
+  if (!_isEligibleForEMM) {
+    return;
+  }
+
+  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
+  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
+  __block void (^completion)(BOOL handled);
+  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"invalid_request" };
+  [[mockEMMErrorHandler expect]
+      handleErrorFromResponse:callbackParams
+                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
+                     completion = [arg copy];
+                     return YES;
+                   }]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil
+                                              nonce:nil
+                                        errorString:callbackParams[@"error"]];
+
+  [mockEMMErrorHandler verify];
+  [mockEMMErrorHandler stopMocking];
+  XCTAssertNotNil(completion);
+  completion(NO);
+
+  [self waitForCompletion];
+
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertTrue(_completionCalled, @"should call delegate");
+  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeUnknown);
+  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+}
+
+// Verifies that access_denied is reported as canceled even when the EMM handler claims it.
+- (void)testAuthEndpointEMMError_AccessDeniedTakesPriority {
+  if (!_isEligibleForEMM) {
+    return;
+  }
+
+  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
+  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
+  __block void (^completion)(BOOL handled);
+  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"access_denied" };
+  [[mockEMMErrorHandler expect]
+      handleErrorFromResponse:callbackParams
+                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
+                     completion = [arg copy];
+                     return YES;
+                   }]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil
+                                              nonce:nil
+                                        errorString:callbackParams[@"error"]];
+
+  [mockEMMErrorHandler verify];
+  [mockEMMErrorHandler stopMocking];
+  XCTAssertNotNil(completion);
+  completion(YES);
+
+  [self waitForCompletion];
+
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertTrue(_completionCalled, @"should call delegate");
+  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
+  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+}
+
+- (void)testTokenEndpointEMMError {
+  if (!_isEligibleForEMM) {
+    return;
+  }
+
+  __block void (^completion)(NSError *);
+  NSDictionary *errorJSON = @{ @"error" : @"EMM Specific Error" };
+  NSError *emmError = [NSError errorWithDomain:@"anydomain"
+                                          code:12345
+                                      userInfo:@{ OIDOAuthErrorFieldError : errorJSON }];
+  id emmSupport = OCMStrictClassMock([GIDEMMSupport class]);
+  [[[emmSupport expect] classMethod]
+      handleTokenFetchEMMError:emmError
+                    completion:[OCMArg checkWithBlock:^BOOL(id arg) {
+                      completion = [arg copy];
+                      return YES;
+                    }]];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self failTokenRequestWithError:emmError];
+
+  [emmSupport verify];
+  [emmSupport stopMocking];
+
+  NSError *handledError = [NSError errorWithDomain:kGIDSignInErrorDomain
+                                              code:kGIDSignInErrorCodeEMM
+                                          userInfo:emmError.userInfo];
+  XCTAssertNotNil(completion);
+  completion(handledError);
+
+  [self waitForCompletion];
+
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertTrue(_completionCalled, @"should call delegate");
+  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
+  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+}
+
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+
 #pragma mark - Helpers
 
 // Recreates `_signIn` and resets the shared completion recording state.
@@ -1178,6 +1612,13 @@ static NSString *const kMultipleClaimsJsonString =
   _authorizationService.lastTokenCallback(response, nil);
 }
 
+// Completes the pending token request with an AppAuth error (no response).
+- (void)failTokenRequestWithError:(NSError *)error {
+  XCTAssertNotNil(_authorizationService.lastTokenRequest);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(nil, error);
+}
+
 // Waits for the sign-in completion to be called on the main queue.
 - (void)waitForCompletion {
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
@@ -1199,781 +1640,6 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNotNil(_signIn.currentUser);
   return _signIn.currentUser;
 }
-
-// Returns the value for the query item with the given name in the array of query items.
-- (nullable NSString *)valueForQueryItemName:(NSString *)name
-                                     inArray:(NSArray<NSURLQueryItem *> *)queryItems {
-  for (NSURLQueryItem *item in queryItems) {
-    if ([item.name isEqualToString:name]) {
-      return item.value;
-    }
-  }
-  return nil;
-}
-
-// Whether or not a fetcher has been started.
-- (BOOL)isFetcherStarted {
-  NSUInteger count = _fetcherService.fetchers.count;
-  XCTAssertTrue(count <= 1, @"Only one fetcher is supported");
-  return !!count;
-}
-
-// Gets the URL being fetched.
-- (NSURL *)fetchedURL {
-  return [_fetcherService.fetchers[0] requestURL];
-}
-
-@end
-
-// The GIDSignIn tests that still use OCMock. They move into GIDSignInTest a group at a time,
-// and this class is removed once it is empty.
-@interface GIDSignInOCMockTest : XCTestCase {
-@private
-  // Whether or not the OS version is eligible for EMM.
-  BOOL _isEligibleForEMM;
-
-  // Mock |OIDAuthState|.
-  id _authState;
-
-  // Mock |OIDTokenResponse|.
-  id _tokenResponse;
-
-  // Mock |OIDTokenRequest|.
-  id _tokenRequest;
-
-  // Mock |GTMAuthSession|.
-  id _authorization;
-
-  // Mock |GTMKeychainStore|.
-  id _keychainStore;
-
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  // The presenting view controller passed to the sign-in calls.
-  UIViewController *_presentingViewController;
-#elif TARGET_OS_OSX
-  // The presenting window passed to the sign-in calls.
-  NSWindow *_presentingWindow;
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-
-  // Mock for |GIDGoogleUser|.
-  id _user;
-
-  // Mock for |OIDAuthorizationService|
-  id _oidAuthorizationService;
-
-  // Parameter saved from delegate call.
-  NSError *_authError;
-
-  // Whether callback block has been called.
-  BOOL _completionCalled;
-
-  // Fake for |GIDAuthStateMigration|.
-  GIDFakeAuthStateMigration *_authStateMigrationService;
-
-  // Fake fetcher service to emulate network requests.
-  GIDFakeFetcherService *_fetcherService;
-
-  // The bundle injected into |GIDSignIn| in place of the host app's main bundle.
-  GIDFakeMainBundle *_fakeMainBundle;
-
-  // Whether |saveParamsToKeychainForName:authentication:| has been called.
-  BOOL _keychainSaved;
-
-  // Whether |removeAuthFromKeychainForName:| has been called.
-  BOOL _keychainRemoved;
-
-  // The |GIDSignIn| object being tested.
-  GIDSignIn *_signIn;
-
-  // The configuration to be used when testing |GIDSignIn|.
-  GIDConfiguration *_configuration;
-
-  // The login hint to be used when testing |GIDSignIn|.
-  NSString *_hint;
-
-  // The completion to be used when testing |GIDSignIn|.
-  GIDSignInCompletion _completion;
-
-  // The saved authorization request.
-  OIDAuthorizationRequest *_savedAuthorizationRequest;
-
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  // The saved presentingViewController from the authorization request.
-  UIViewController *_savedPresentingViewController;
-#elif TARGET_OS_OSX
-  // The saved presentingWindow from the authorization request.
-  NSWindow *_savedPresentingWindow;
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-
-  // The saved authorization callback.
-  OIDAuthorizationCallback _savedAuthorizationCallback;
-
-  // The saved token request.
-  OIDTokenRequest *_savedTokenRequest;
-
-  // The saved token request callback.
-  OIDTokenCallback _savedTokenCallback;
-
-  // Status returned by saveAuthorization:toKeychainForName:
-  BOOL _saveAuthorizationReturnValue;
-
-  // Test user defaults injected into |GIDSignIn| (and used by |GIDAppCheck|).
-  NSUserDefaults *_testUserDefaults;
-}
-@end
-
-@implementation GIDSignInOCMockTest
-
-#pragma mark - Lifecycle
-
-- (void)setUp {
-  [super setUp];
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  _isEligibleForEMM = [UIDevice currentDevice].systemVersion.integerValue >= 9;
-#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  _saveAuthorizationReturnValue = YES;
-
-  // States
-  _completionCalled = NO;
-  _keychainSaved = NO;
-  _keychainRemoved = NO;
-
-  // Mocks
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  _presentingViewController = [[UIViewController alloc] init];
-#elif TARGET_OS_OSX
-  _presentingWindow = [[NSWindow alloc] init];
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  _authState = OCMClassMock([OIDAuthState class]);
-  OCMStub([_authState alloc]).andReturn(_authState);
-  OCMStub([_authState initWithAuthorizationResponse:OCMOCK_ANY]).andReturn(_authState);
-  _tokenResponse = OCMStrictClassMock([OIDTokenResponse class]);
-  OCMStub([_tokenResponse additionalParameters]).andReturn(@{});
-  _tokenRequest = OCMStrictClassMock([OIDTokenRequest class]);
-  _authorization = OCMStrictClassMock([GTMAuthSession class]);
-  _keychainStore = OCMStrictClassMock([GTMKeychainStore class]);
-  OCMStub(
-    [_keychainStore retrieveAuthSessionWithItemName:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andReturn(_authorization);
-  OCMStub([_keychainStore retrieveAuthSessionWithError:nil]).andReturn(_authorization);
-  OCMStub([_authorization alloc]).andReturn(_authorization);
-  OCMStub([_authorization initWithAuthState:OCMOCK_ANY]).andReturn(_authorization);
-  OCMStub(
-    [_keychainStore removeAuthSessionWithError:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainRemoved = YES;
-  });
-  _user = OCMStrictClassMock([GIDGoogleUser class]);
-  _oidAuthorizationService = OCMStrictClassMock([OIDAuthorizationService class]);
-  OCMStub([_oidAuthorizationService
-      presentAuthorizationRequest:SAVE_TO_ARG_BLOCK(self->_savedAuthorizationRequest)
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-           presentingViewController:SAVE_TO_ARG_BLOCK(self->_savedPresentingViewController)
-#elif TARGET_OS_OSX
-           presentingWindow:SAVE_TO_ARG_BLOCK(self->_savedPresentingWindow)
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                         callback:COPY_TO_ARG_BLOCK(self->_savedAuthorizationCallback)]);
-  OCMStub([self->_oidAuthorizationService
-      performTokenRequest:SAVE_TO_ARG_BLOCK(self->_savedTokenRequest)
-      originalAuthorizationResponse:[OCMArg any]
-      callback:COPY_TO_ARG_BLOCK(self->_savedTokenCallback)]);
-
-  // Fakes
-  _authStateMigrationService = [[GIDFakeAuthStateMigration alloc] init];
-  _fetcherService = [[GIDFakeFetcherService alloc] init];
-  _fakeMainBundle = [[GIDFakeMainBundle alloc] initWithClientID:kClientId];
-  [_fakeMainBundle fakeAllSchemesSupported];
-
-  // Object under test
-  _testUserDefaults = [[NSUserDefaults alloc] initWithSuiteName:kUserDefaultsSuiteName];
-  [_testUserDefaults setBool:YES forKey:kAppHasRunBeforeKey];
-
-  _signIn = [[GIDSignIn alloc] initWithKeychainStore:_keychainStore
-                           authStateMigrationService:_authStateMigrationService
-                                              bundle:_fakeMainBundle
-                                        userDefaults:_testUserDefaults
-                                authorizationService:_oidAuthorizationService
-                                      fetcherService:_fetcherService];
-  _hint = nil;
-
-  __weak GIDSignInOCMockTest *weakSelf = self;
-  _completion = ^(GIDSignInResult *_Nullable signInResult, NSError * _Nullable error) {
-    GIDSignInOCMockTest *strongSelf = weakSelf;
-    if (!signInResult) {
-      XCTAssertNotNil(error, @"should have an error if the signInResult is nil");
-    }
-    XCTAssertFalse(strongSelf->_completionCalled, @"callback already called");
-    strongSelf->_completionCalled = YES;
-    strongSelf->_authError = error;
-  };
-}
-
-- (void)tearDown {
-  OCMVerifyAll(_authState);
-  OCMVerifyAll(_tokenResponse);
-  OCMVerifyAll(_tokenRequest);
-  OCMVerifyAll(_authorization);
-  OCMVerifyAll(_user);
-  OCMVerifyAll(_oidAuthorizationService);
-
-  // The alloc stubs on these class mocks outlive the test. Stop them so they don't leak into
-  // GIDSignInTest.
-  [_authState stopMocking];
-  [_authorization stopMocking];
-
-  [_testUserDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
-
-  [GIDSignInPreferences resetWrapperIdentifier];
-  [super tearDown];
-}
-
-#pragma mark - Tests
-
-#pragma mark - Test Fresh Install
-
-- (void)testFreshInstall_removesKeychainEntries {
-  // Simulate that the app has been deleted and the key removed from the test user defaults.
-  [_testUserDefaults removeObjectForKey:kAppHasRunBeforeKey];
-  // Initialization should check `isFreshInstall`.
-  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_keychainStore
-                                     authStateMigrationService:_authStateMigrationService
-                                                        bundle:_fakeMainBundle
-                                                  userDefaults:_testUserDefaults
-                                          authorizationService:_oidAuthorizationService
-                                                fetcherService:_fetcherService];
-  // If `isFreshInstall`, keychain entries should be removed.
-  XCTAssertNotNil(signIn);
-  XCTAssertTrue(self->_keychainRemoved);
-}
-
-#pragma mark - Tests - disconnectWithCallback:
-
-// Verifies disconnect calls callback with no errors if access token is present.
-- (void)testDisconnect_accessToken {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-  XCTestExpectation *accessTokenExpectation =
-      [self expectationWithDescription:@"Callback called with nil error"];
-  [_signIn disconnectWithCompletion:^(NSError * _Nullable error) {
-    if (error == nil) {
-      [accessTokenExpectation fulfill];
-    }
-  }];
-  [self verifyAndRevokeToken:kAccessToken
-                 hasCallback:YES
-      waitingForExpectations:@[accessTokenExpectation]];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies disconnect if access token is present.
-- (void)testDisconnectNoCallback_accessToken {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-  [self verifyAndRevokeToken:kAccessToken hasCallback:NO waitingForExpectations:@[]];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies a token containing characters that are reserved in a URL query is percent-encoded
-// in the revoke URL, so that it arrives at the server intact.
-- (void)testDisconnectNoCallback_tokenWithReservedCharacters {
-  NSString *tokenWithReservedCharacters = @"token&with=reserved#characters";
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:tokenWithReservedCharacters] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-  [self verifyAndRevokeToken:tokenWithReservedCharacters
-                 hasCallback:NO
-      waitingForExpectations:@[]];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// OAuth parameters use application/x-www-form-urlencoded (RFC 6749 Appendix B), where "+"
-// means a space, so a literal "+" in a token is sent as "%2B" even though RFC 3986
-// would permit it unescaped in a query.
-- (void)testDisconnectNoCallback_tokenWithPlusCharacter {
-  NSString *tokenWithPlusCharacter = @"token+with+plus";
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:tokenWithPlusCharacter] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-
-  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
-  NSURL *url = [self fetchedURL];
-  XCTAssertEqualObjects([url scheme], @"https", @"scheme must match");
-  XCTAssertEqualObjects([url host], @"accounts.google.com", @"host must match");
-  XCTAssertEqualObjects([url path], @"/o/oauth2/revoke", @"path must match");
-
-  NSString *query = [[self fetchedURL] query];
-  XCTAssertTrue([query containsString:@"token=token%2Bwith%2Bplus"],
-                @"'+' should be percent-encoded in the query string");
-  XCTAssertFalse([query containsString:@"token=token+with+plus"],
-                 @"'+' should not be literal in the query string");
-
-  NSURLComponents *components =
-      [NSURLComponents componentsWithURL:[self fetchedURL] resolvingAgainstBaseURL:NO];
-  NSURLQueryItem *tokenItem;
-  for (NSURLQueryItem *item in components.queryItems) {
-    if ([item.name isEqualToString:@"token"]) {
-      tokenItem = item;
-      break;
-    }
-  }
-  XCTAssertEqualObjects(tokenItem.value, tokenWithPlusCharacter);
-
-  [self didFetch:nil error:nil];
-  XCTAssertTrue(_keychainRemoved, @"should clear saved keychain name");
-
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Guard the "+" to "%2B" rewrite, which is only safe if a space encodes as "%20", never as "+".
-// Whilst this is technically testing Foundation behaviour, it's undocumented behaviour.
-- (void)testDisconnectNoCallback_tokenWithSpace {
-  NSString *tokenWithSpace = @"token with space";
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:tokenWithSpace] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-
-  NSString *query = [[self fetchedURL] query];
-  XCTAssertTrue([query containsString:@"token=token%20with%20space"],
-                @"a space should be percent-encoded in the query string");
-  XCTAssertFalse([query containsString:@"+"], @"a space should never be encoded as '+'");
-
-  [self didFetch:nil error:nil];
-  XCTAssertTrue(_keychainRemoved, @"should clear saved keychain name");
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Round-trip the revoke URL through OIDURLQueryComponent, a pretend server, to check "+" survives.
-- (void)testDisconnectNoCallback_tokenWithPlusCharacterFormDecoded {
-  NSString *tokenWithPlusCharacter = @"token+with+plus";
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:tokenWithPlusCharacter] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-
-  [self verifyAndRevokeToken:tokenWithPlusCharacter
-                 hasCallback:NO
-      waitingForExpectations:@[]];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies disconnect calls callback with no errors if refresh token is present.
-- (void)testDisconnect_refreshToken {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:nil] accessToken];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kRefreshToken] refreshToken];
-  XCTestExpectation *refreshTokenExpectation =
-      [self expectationWithDescription:@"Callback called with nil error"];
-  [_signIn disconnectWithCompletion:^(NSError * _Nullable error) {
-    if (error == nil) {
-      [refreshTokenExpectation fulfill];
-    }
-  }];
-  [self verifyAndRevokeToken:kRefreshToken
-                 hasCallback:YES
-      waitingForExpectations:@[refreshTokenExpectation]];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies disconnect errors are passed along to the callback.
-- (void)testDisconnect_errors {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-  XCTestExpectation *errorExpectation =
-      [self expectationWithDescription:@"Callback called with an error"];
-  [_signIn disconnectWithCompletion:^(NSError * _Nullable error) {
-    if (error != nil) {
-      [errorExpectation fulfill];
-    }
-  }];
-  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
-  // Emulate result back from server.
-  NSError *error = [self error];
-  [self didFetch:nil error:error];
-  [self waitForExpectations:@[errorExpectation] timeout:1];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies disconnect with errors
-- (void)testDisconnectNoCallback_errors {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-  [_signIn disconnectWithCompletion:nil];
-  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
-  // Emulate result back from server.
-  NSError *error = [self error];
-  [self didFetch:nil error:error];
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-
-// Verifies disconnect calls callback with no errors and clears keychain if no tokens are present.
-- (void)testDisconnect_noTokens {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:nil] accessToken];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:nil] refreshToken];
-  XCTestExpectation *noTokensExpectation =
-      [self expectationWithDescription:@"Callback called with nil error"];
-  [_signIn disconnectWithCompletion:^(NSError * _Nullable error) {
-    if (error == nil) {
-      [noTokensExpectation fulfill];
-    }
-  }];
-  [self waitForExpectations:@[noTokensExpectation] timeout:1];
-  XCTAssertFalse([self isFetcherStarted], @"should not fetch");
-  XCTAssertTrue(_keychainRemoved, @"keychain should be removed");
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-// Verifies disconnect clears keychain if no tokens are present.
-- (void)testDisconnectNoCallback_noTokens {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:nil] accessToken];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:nil] refreshToken];
-  [_signIn disconnectWithCompletion:nil];
-  XCTAssertFalse([self isFetcherStarted], @"should not fetch");
-  XCTAssertTrue(_keychainRemoved, @"keychain should be removed");
-  [_authorization verify];
-  [_authState verify];
-  [_tokenResponse verify];
-}
-
-- (void)testPresentingViewControllerException {
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  _presentingViewController = nil;
-#elif TARGET_OS_OSX
-  _presentingWindow = nil;
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-
-
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-  XCTAssertThrows([_signIn signInWithPresentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-  XCTAssertThrows([_signIn signInWithPresentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                                                 hint:_hint
-                                           completion:_completion]);
-}
-
-- (void)testClientIDMissingException {
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wnonnull"
-  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:nil];
-#pragma GCC diagnostic pop
-  BOOL threw = NO;
-  @try {
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-    [_signIn signInWithPresentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-    [_signIn signInWithPresentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                             completion:nil];
-  } @catch (NSException *exception) {
-    threw = YES;
-    XCTAssertEqualObjects(exception.description,
-                          @"You must specify |clientID| in |GIDConfiguration|");
-  } @finally {
-  }
-  XCTAssert(threw);
-}
-
-- (void)testSchemesNotSupportedException {
-  [_fakeMainBundle fakeMissingAllSchemes];
-  BOOL threw = NO;
-  @try {
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-    [_signIn signInWithPresentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-    [_signIn signInWithPresentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                                   hint:_hint
-                             completion:_completion];
-  } @catch (NSException *exception) {
-    threw = YES;
-    XCTAssertEqualObjects(exception.description,
-                          @"Your app is missing support for the following URL schemes: "
-                          "fakeclientid");
-  } @finally {
-  }
-  XCTAssert(threw);
-}
-
-#pragma mark - Restarting Authentication Tests
-
-// Verifies that URL is not handled if there is no pending sign-in
-- (void)testRequiringPendingSignIn {
-  BOOL result = [_signIn handleURL:[NSURL URLWithString:kEMMRestartAuthURL]];
-  XCTAssertFalse(result);
-}
-
-#pragma mark - EMM tests
-
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-
-- (void)testEmmSupportRequestParameters {
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSString *systemName = [UIDevice currentDevice].systemName;
-  if ([systemName isEqualToString:@"iPhone OS"]) {
-    systemName = @"iOS";
-  }
-  NSString *expectedOSVersion = [NSString stringWithFormat:@"%@ %@",
-      systemName, [UIDevice currentDevice].systemVersion];
-  NSDictionary<NSString *, NSObject *> *authParams =
-      _savedAuthorizationRequest.additionalParameters;
-  NSDictionary<NSString *, NSString *> *tokenParams = _savedTokenRequest.additionalParameters;
-  if (_isEligibleForEMM) {
-    XCTAssertEqualObjects(authParams[@"emm_support"], kEMMSupport,
-                          @"EMM support should match in auth request");
-    XCTAssertEqualObjects(authParams[@"device_os"], expectedOSVersion,
-                          @"OS version should match in auth request");
-    XCTAssertEqualObjects(tokenParams[@"emm_support"], kEMMSupport,
-                          @"EMM support should match in token request");
-    XCTAssertEqualObjects(tokenParams[@"device_os"],
-                          expectedOSVersion,
-                          @"OS version should match in token request");
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"no passcode info should be in token request");
-  } else {
-    XCTAssertNil(authParams[@"emm_support"],
-                 @"EMM support should not be in auth request for unsupported OS");
-    XCTAssertNil(authParams[@"device_os"],
-                 @"OS version should not be in auth request for unsupported OS");
-    XCTAssertNil(tokenParams[@"emm_support"],
-                 @"EMM support should not be in token request for unsupported OS");
-    XCTAssertNil(tokenParams[@"device_os"],
-                 @"OS version should not be in token request for unsupported OS");
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"passcode info should not be in token request for unsupported OS");
-  }
-}
-
-- (void)testEmmPasscodeInfo {
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:YES
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-  NSDictionary<NSString *, NSString *> *tokenParams = _savedTokenRequest.additionalParameters;
-  if (_isEligibleForEMM) {
-    XCTAssertNotNil(tokenParams[@"emm_passcode_info"],
-                    @"passcode info should be in token request");
-  } else {
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"passcode info should not be in token request for unsupported OS");
-  }
-}
-
-- (void)testAuthEndpointEMMError {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"EMM Specific Error" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams completion:SAVE_TO_ARG_BLOCK(completion)];
-
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:callbackParams[@"error"]
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  completion(YES);
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertNotNil(_authError, @"should have error");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
-}
-
-// Verifies that an authorization error the EMM handler declines is reported as unknown.
-- (void)testAuthEndpointEMMError_NotHandled {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"invalid_request" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams completion:SAVE_TO_ARG_BLOCK(completion)];
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:callbackParams[@"error"]
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  completion(NO);
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertNotNil(_authError, @"should have error");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeUnknown);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
-}
-
-// Verifies that access_denied is reported as canceled even when the EMM handler claims it.
-- (void)testAuthEndpointEMMError_AccessDeniedTakesPriority {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"access_denied" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams completion:SAVE_TO_ARG_BLOCK(completion)];
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:callbackParams[@"error"]
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  completion(YES);
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
-}
-
-- (void)testTokenEndpointEMMError {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  __block void (^completion)(NSError *);
-  NSDictionary *errorJSON = @{ @"error" : @"EMM Specific Error" };
-  NSError *emmError = [NSError errorWithDomain:@"anydomain"
-                                          code:12345
-                                      userInfo:@{ OIDOAuthErrorFieldError : errorJSON }];
-  id emmSupport = OCMStrictClassMock([GIDEMMSupport class]);
-  [[[emmSupport expect] classMethod] handleTokenFetchEMMError:emmError
-                                                   completion:SAVE_TO_ARG_BLOCK(completion)];
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:emmError
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSError *handledError = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                              code:kGIDSignInErrorCodeEMM
-                                          userInfo:emmError.userInfo];
-
-  completion(handledError);
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-
-  [emmSupport verify];
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertNotNil(_authError, @"should have error");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
-}
-
-#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-
-#pragma mark - Helpers
 
 // Returns the value for the query item with the given name in the array of query items.
 - (nullable NSString *)valueForQueryItemName:(NSString *)name
@@ -2036,323 +1702,9 @@ static NSString *const kMultipleClaimsJsonString =
                         @"Environment logging parameter should match");
   // Emulate result back from server.
   [self didFetch:nil error:nil];
-  XCTAssertTrue(_keychainRemoved, @"should clear saved keychain name");
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should clear saved keychain name");
   if (hasCallback) {
     [self waitForExpectations:expectations timeout:1];
-  }
-}
-
-- (void)OAuthLoginWithAddScopesFlow:(BOOL)addScopesFlow
-                          authError:(NSString *)authError
-                         tokenError:(NSError *)tokenError
-            emmPasscodeInfoRequired:(BOOL)emmPasscodeInfoRequired
-               claimsAsJSONRequired:(BOOL)claimsAsJSONRequired
-                      keychainError:(BOOL)keychainError
-                     restoredSignIn:(BOOL)restoredSignIn
-                     oldAccessToken:(BOOL)oldAccessToken
-                        modalCancel:(BOOL)modalCancel {
-  [self OAuthLoginWithAddScopesFlow:addScopesFlow
-                          authError:authError
-                         tokenError:tokenError
-            emmPasscodeInfoRequired:emmPasscodeInfoRequired
-               claimsAsJSONRequired:claimsAsJSONRequired
-                      keychainError:keychainError
-                        claimsError:NO
-                     restoredSignIn:restoredSignIn
-                     oldAccessToken:oldAccessToken
-                        modalCancel:modalCancel
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:nil];
-}
-
-// The authorization flow with parameters to control which branches to take.
-- (void)OAuthLoginWithAddScopesFlow:(BOOL)addScopesFlow
-                          authError:(NSString *)authError
-                         tokenError:(NSError *)tokenError
-            emmPasscodeInfoRequired:(BOOL)emmPasscodeInfoRequired
-               claimsAsJSONRequired:(BOOL)claimsAsJSONRequired
-                      keychainError:(BOOL)keychainError
-                        claimsError:(BOOL)claimsError
-                     restoredSignIn:(BOOL)restoredSignIn
-                     oldAccessToken:(BOOL)oldAccessToken
-                        modalCancel:(BOOL)modalCancel
-                useAdditionalScopes:(BOOL)useAdditionalScopes
-                   additionalScopes:(NSArray *)additionalScopes
-                        manualNonce:(NSString *)nonce
-                             claims:(NSSet *)claims {
-  if (restoredSignIn) {
-    // clearAndAuthenticateWithOptions
-    [[[_authorization expect] andReturn:_authState] authState];
-    BOOL isAuthorized = restoredSignIn;
-    [[[_authState expect] andReturnValue:[NSNumber numberWithBool:isAuthorized]] isAuthorized];
-  }
-
-  NSDictionary<NSString *, NSString *> *additionalParameters =
-      [self additionalParametersWithEMMPasscodeInfoRequired:emmPasscodeInfoRequired
-                                       claimsAsJSONRequired:claimsAsJSONRequired];
-  OIDAuthorizationResponse *authResponse =
-      [OIDAuthorizationResponse testInstanceWithAdditionalParameters:additionalParameters
-                                                               nonce:nonce
-                                                         errorString:authError];
-
-  NSString *idToken = claims ? [OIDTokenResponse fatIDTokenWithClaims] : [OIDTokenResponse fatIDToken];
-  OIDTokenResponse *tokenResponse =
-      [OIDTokenResponse testInstanceWithIDToken:idToken
-                                    accessToken:restoredSignIn ? kAccessToken : nil
-                                      expiresIn:oldAccessToken ? @(300) : nil
-                                   refreshToken:kRefreshToken
-                                   tokenRequest:nil];
-
-  if (claims) {
-    // Creating this stub to use `currentUser.idToken`.
-    id mockIDToken = OCMClassMock([GIDToken class]);
-    OCMStub([mockIDToken tokenString]).andReturn(tokenResponse.idToken);
-    OCMStub([_user idToken]).andReturn(mockIDToken);
-  }
-
-  OIDTokenRequest *tokenRequest = [[OIDTokenRequest alloc]
-      initWithConfiguration:authResponse.request.configuration
-                  grantType:OIDGrantTypeRefreshToken
-          authorizationCode:nil
-                redirectURL:nil
-                   clientID:authResponse.request.clientID
-               clientSecret:authResponse.request.clientSecret
-                      scope:nil
-               refreshToken:kRefreshToken
-               codeVerifier:nil
-       additionalParameters:tokenResponse.request.additionalParameters];
-
-  if (restoredSignIn) {
-    // maybeFetchToken
-    [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-    [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-    if (oldAccessToken) {
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-      // Corresponds to EMM support
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-      [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-      [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-      [[[_authState expect] andReturn:tokenRequest]
-          tokenRefreshRequestWithAdditionalParameters:[OCMArg any]];
-    }
-  } else {
-    XCTestExpectation *newAccessTokenExpectation =
-        [self expectationWithDescription:@"Callback called"];
-    GIDSignInCompletion completion = ^(GIDSignInResult *_Nullable signInResult,
-                                       NSError * _Nullable error) {
-      [newAccessTokenExpectation fulfill];
-      if (signInResult) {
-        XCTAssertEqualObjects(signInResult.serverAuthCode, kServerAuthCode);
-      } else {
-        XCTAssertNotNil(error, @"Should have an error if the signInResult is nil");
-      }
-      XCTAssertFalse(self->_completionCalled, @"callback already called");
-      self->_completionCalled = YES;
-      self->_authError = error;
-    };
-    if (addScopesFlow) {
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-      [_signIn addScopes:@[kNewScope]
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-        presentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-        presentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-              completion:completion];
-    } else {
-      if (useAdditionalScopes) {
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-        [_signIn signInWithPresentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-        [_signIn signInWithPresentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                                       hint:_hint
-                           additionalScopes:additionalScopes
-                                 completion:completion];
-      } else {
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-        [_signIn signInWithPresentingViewController:_presentingViewController
-#elif TARGET_OS_OSX
-        [_signIn signInWithPresentingWindow:_presentingWindow
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                                       hint:_hint
-                           additionalScopes:nil
-                                      nonce:nonce
-                                     claims:claims
-                                 completion:completion];
-      }
-    }
-
-    // When token claims are invalid, sign-in fails skipping the entire authorization flow.
-    // Thus, no need to verify `_authorization` or `_authState` as they won't be generated.
-    if (claimsError) {
-      return;
-    }
-
-    [_authorization verify];
-    [_authState verify];
-
-    XCTAssertNotNil(_savedAuthorizationRequest);
-    NSDictionary<NSString *, NSObject *> *params = _savedAuthorizationRequest.additionalParameters;
-    XCTAssertEqualObjects(params[@"include_granted_scopes"], @"true");
-    XCTAssertEqualObjects(params[kSDKVersionLoggingParameter], [GIDSignInPreferences sdkVersion]);
-    XCTAssertEqualObjects(params[kEnvironmentLoggingParameter], [GIDSignInPreferences environment]);
-    XCTAssertNotNil(_savedAuthorizationCallback);
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-    XCTAssertEqual(_savedPresentingViewController, _presentingViewController);
-#elif TARGET_OS_OSX
-    XCTAssertEqual(_savedPresentingWindow, _presentingWindow);
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-
-    // maybeFetchToken
-    if (!(authError || modalCancel)) {
-      [[[_authState expect] andReturn:nil] lastTokenResponse];
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-      // Corresponds to EMM support
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-      [[[_authState expect] andReturn:nil] lastTokenResponse];
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-    }
-
-    // Simulate auth endpoint response
-    if (modalCancel) {
-      NSError *error = [NSError errorWithDomain:OIDGeneralErrorDomain
-                                           code:OIDErrorCodeUserCanceledAuthorizationFlow
-                                       userInfo:nil];
-      _savedAuthorizationCallback(nil, error);
-    } else {
-      _savedAuthorizationCallback(authResponse, nil);
-    }
-
-    if (authError || modalCancel) {
-      return;
-    }
-    [_authState verify];
-  }
-
-  if (restoredSignIn && oldAccessToken) {
-    XCTestExpectation *callbackShouldBeCalledExpectation =
-        [self expectationWithDescription:@"Callback should be called"];
-    [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser * _Nullable user,
-                                                   NSError * _Nullable error) {
-      [callbackShouldBeCalledExpectation fulfill];
-      XCTAssertNil(error, @"should have no error");
-    }];
-  }
-
-  if (!restoredSignIn || (restoredSignIn && oldAccessToken)) {
-    XCTAssertNotNil(_savedTokenRequest);
-    XCTAssertNotNil(_savedTokenCallback);
-
-    // OIDTokenCallback
-    if (tokenError) {
-      [[_authState expect] updateWithTokenResponse:nil error:tokenError];
-    } else {
-      [[_authState expect] updateWithTokenResponse:[OCMArg any] error:nil];
-    }
-  }
-
-  if (tokenError) {
-    _savedTokenCallback(nil, tokenError);
-    return;
-  }
-
-  // DecodeIdTokenCallback
-  [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-
-  // SaveAuthCallback
-  __block OIDAuthState *authState;
-  __block OIDTokenResponse *updatedTokenResponse;
-  __block OIDAuthorizationResponse *updatedAuthorizationResponse;
-  __block GIDProfileData *profileData;
-
-  if (keychainError) {
-    _saveAuthorizationReturnValue = NO;
-  } else {
-    if (addScopesFlow) {
-      [[[_authState expect] andReturn:authResponse] lastAuthorizationResponse];
-      [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-      [[_user expect] updateWithTokenResponse:SAVE_TO_ARG_BLOCK(updatedTokenResponse)
-                        authorizationResponse:SAVE_TO_ARG_BLOCK(updatedAuthorizationResponse)
-                                  profileData:SAVE_TO_ARG_BLOCK(profileData)];
-    } else {
-      [[[_user expect] andReturn:_user] alloc];
-      (void)[[[_user expect] andReturn:_user] initWithAuthState:SAVE_TO_ARG_BLOCK(authState)
-                                                    profileData:SAVE_TO_ARG_BLOCK(profileData)
-                                           authorizationService:OCMOCK_ANY];
-    }
-  }
-
-  // CompletionCallback - mock server auth code parsing
-  if (!keychainError) {
-    [[[_authState expect] andReturn:tokenResponse] lastTokenResponse];
-  }
-
-  if (restoredSignIn && !oldAccessToken) {
-    XCTestExpectation *restoredSignInExpectation = [self expectationWithDescription:@"Callback should be called"];
-    [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser * _Nullable user,
-                                                   NSError * _Nullable error) {
-      [restoredSignInExpectation fulfill];
-      XCTAssertNil(error, @"should have no error");
-    }];
-  } else {
-    // Simulate token endpoint response.
-    _savedTokenCallback(tokenResponse, nil);
-  }
-
-  if (keychainError) {
-    return;
-  }
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-
-  [_authState verify];
-
-  XCTAssertTrue(_keychainSaved, @"should save to keychain");
-  if (addScopesFlow) {
-    XCTAssertNotNil(updatedTokenResponse);
-    XCTAssertNotNil(updatedAuthorizationResponse);
-  } else {
-    XCTAssertNotNil(authState);
-  }
-  // Check fat ID token decoding
-  XCTAssertEqualObjects(profileData.name, kFatName);
-  XCTAssertEqualObjects(profileData.givenName, kFatGivenName);
-  XCTAssertEqualObjects(profileData.familyName, kFatFamilyName);
-  XCTAssertTrue(profileData.hasImage);
-
-  // If attempt to authenticate again, will reuse existing auth object.
-  _completionCalled = NO;
-  _keychainRemoved = NO;
-  _keychainSaved = NO;
-  _authError = nil;
-
-  __block GIDGoogleUserCompletion completion;
-  [[_user expect] refreshTokensIfNeededWithCompletion:SAVE_TO_ARG_BLOCK(completion)];
-
-  XCTestExpectation *restorePreviousSignInExpectation =
-      [self expectationWithDescription:@"Callback should be called"];
-
-  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser * _Nullable user,
-                                                 NSError * _Nullable error) {
-    [restorePreviousSignInExpectation fulfill];
-    XCTAssertNil(error, @"should have no error");
-  }];
-
-  completion(_user, nil);
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-  XCTAssertFalse(_keychainRemoved, @"should not remove keychain");
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain again");
-
-  if (restoredSignIn) {
-    // Ignore the return value
-    OCMVerify((void)[_keychainStore retrieveAuthSessionWithError:OCMArg.anyObjectRef]);
-    OCMVerify([_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]);
   }
 }
 
