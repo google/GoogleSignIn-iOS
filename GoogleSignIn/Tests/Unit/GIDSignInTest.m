@@ -783,6 +783,245 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
 }
 
+- (void)testOpenIDRealm {
+  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
+                                                      serverClientID:nil
+                                                        hostedDomain:nil
+                                                         openIDRealm:kOpenIDRealm];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+
+  NSDictionary<NSString *, NSString *> *params =
+      _authorizationService.lastTokenRequest.additionalParameters;
+  XCTAssertEqualObjects(params[kOpenIDRealmKey], kOpenIDRealm, @"OpenID Realm should match.");
+}
+
+- (void)testManualNonce {
+  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
+                                                      serverClientID:nil
+                                                        hostedDomain:nil
+                                                         openIDRealm:kOpenIDRealm];
+
+  NSString *manualNonce = @"manual_nonce";
+  [self startSignInWithHint:_hint additionalScopes:@[] nonce:manualNonce claims:nil];
+
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.nonce,
+                        manualNonce,
+                        @"Provided nonce should match nonce in authorization request.");
+}
+
+- (void)testOAuthLogin_LoginHint {
+  _hint = kUserEmail;
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"login_hint"], kUserEmail, @"login hint should match");
+}
+
+- (void)testOAuthLogin_HostedDomain {
+  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
+                                                      serverClientID:nil
+                                                        hostedDomain:kHostedDomain
+                                                         openIDRealm:nil];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"hd"], kHostedDomain, @"hosted domain should match");
+}
+
+- (void)testWrapperIdentifier_PresentInAuthorizationRequestWhenSet {
+  GIDSignIn.wrapperIdentifier = @"firebase";
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertEqualObjects(params[@"gidwrapper"], @"firebase",
+                        @"The authorization request should contain the 'gidwrapper' parameter "
+                        "when set.");
+}
+
+- (void)testWrapperIdentifier_AbsentFromAuthorizationRequestWhenUnset {
+  [GIDSignInPreferences resetWrapperIdentifier];
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+
+  NSDictionary<NSString *, NSObject *> *params =
+      _authorizationService.lastAuthorizationRequest.additionalParameters;
+  XCTAssertNil(params[@"gidwrapper"],
+               @"The authorization request should not contain the 'gidwrapper' parameter "
+               "when unset.");
+}
+
+- (void)testWrapperIdentifier_DroppedValueIsIgnored {
+  XCTAssertNoThrow(GIDSignIn.wrapperIdentifier = @"firebasé",
+                   @"Setting a dropped wrapper identifier should be ignored.");
+  XCTAssertNil(GIDSignIn.wrapperIdentifier,
+               @"The wrapper identifier should be nil after a dropped assignment.");
+}
+
+- (void)testWrapperIdentifier_PresentOnRevokeURL {
+  GIDSignIn.wrapperIdentifier = @"my-sdk";
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+
+  [_signIn disconnectWithCompletion:nil];
+
+  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
+  NSURL *url = [self fetchedURL];
+  NSURLComponents *components = [NSURLComponents componentsWithURL:url
+                                           resolvingAgainstBaseURL:NO];
+  NSArray<NSURLQueryItem *> *queryItems = components.queryItems;
+
+  XCTAssertEqualObjects([self valueForQueryItemName:@"gidwrapper" inArray:queryItems],
+                        @"my-sdk", @"The revoke URL should contain the 'gidwrapper' parameter.");
+  XCTAssertEqualObjects([self valueForQueryItemName:kSDKVersionLoggingParameter inArray:queryItems],
+                        [GIDSignInPreferences sdkVersion],
+                        @"The revoke URL should contain the SDK version parameter.");
+  XCTAssertEqualObjects([self valueForQueryItemName:kEnvironmentLoggingParameter
+                                            inArray:queryItems],
+                        [GIDSignInPreferences environment],
+                        @"The revoke URL should contain the environment parameter.");
+  XCTAssertEqualObjects([self valueForQueryItemName:@"token" inArray:queryItems],
+                        kAccessToken, @"The revoke URL should contain the 'token' parameter.");
+}
+
+- (void)testWrapperIdentifier_AbsentFromRevokeURLWhenUnset {
+  [GIDSignInPreferences resetWrapperIdentifier];
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+
+  [_signIn disconnectWithCompletion:nil];
+
+  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
+  NSURL *url = [self fetchedURL];
+  NSURLComponents *components = [NSURLComponents componentsWithURL:url
+                                           resolvingAgainstBaseURL:NO];
+  NSArray<NSURLQueryItem *> *queryItems = components.queryItems;
+
+  XCTAssertNil([self valueForQueryItemName:@"gidwrapper" inArray:queryItems],
+               @"The revoke URL should not contain the 'gidwrapper' parameter when unset.");
+  XCTAssertEqualObjects([self valueForQueryItemName:kSDKVersionLoggingParameter inArray:queryItems],
+                        [GIDSignInPreferences sdkVersion],
+                        @"The revoke URL should still contain the SDK version parameter.");
+  XCTAssertEqualObjects([self valueForQueryItemName:kEnvironmentLoggingParameter
+                                            inArray:queryItems],
+                        [GIDSignInPreferences environment],
+                        @"The revoke URL should still contain the environment parameter.");
+  XCTAssertEqualObjects([self valueForQueryItemName:@"token" inArray:queryItems],
+                        kAccessToken,
+                        @"The revoke URL should still contain the 'token' parameter.");
+}
+
+- (void)testOAuthLogin_ConsentCanceled {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:@"access_denied"];
+  [self waitForCompletion];
+
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
+}
+
+- (void)testOAuthLogin_ModalCanceled {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  NSError *error = [NSError errorWithDomain:OIDGeneralErrorDomain
+                                       code:OIDErrorCodeUserCanceledAuthorizationFlow
+                                   userInfo:nil];
+  [self failAuthorizationWithError:error];
+  [self waitForCompletion];
+
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
+}
+
+- (void)testOAuthLogin_KeychainError {
+  _authSessionStore.saveSessionError = [NSError errorWithDomain:@"com.googleSignIn.throwAway"
+                                                    code:1
+                                                userInfo:nil];
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForCompletion];
+
+  XCTAssertNil(_authSessionStore.savedAuthSession);
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeKeychain);
+  XCTAssertNil(_signIn.currentUser);
+}
+
+- (void)testOAuthLogin_Claims_FailsWithError {
+  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
+  GIDClaim *essentialAuthTimeClaim = [GIDClaim essentialAuthTimeClaim];
+  NSSet<GIDClaim *> *conflictingClaims =
+      [NSSet setWithObjects:authTimeClaim, essentialAuthTimeClaim, nil];
+
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  [_signIn signInWithPresentingViewController:_presentingViewController
+                                         hint:_hint
+                             additionalScopes:nil
+                                        nonce:nil
+                                       claims:conflictingClaims
+                                   completion:_completion];
+#elif TARGET_OS_OSX
+  [_signIn signInWithPresentingWindow:_presentingWindow
+                                 hint:_hint
+                     additionalScopes:nil
+                                nonce:nil
+                               claims:conflictingClaims
+                           completion:_completion];
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+
+  XCTAssertNil(_authorizationService.lastAuthorizationRequest);
+  [self waitForCompletion];
+
+  XCTAssertNotNil(_authError, @"An error object should have been returned.");
+  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeAmbiguousClaims,
+                 @"The error code should be for ambiguous claims.");
+  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain,
+                        @"The error domain should be the GIDSignIn error domain.");
+  XCTAssertEqualObjects(_authError.localizedDescription, kGIDClaimErrorDescription,
+                        @"The error description should clearly explain the ambiguity.");
+}
+
+- (void)testSignOut {
+  [self signInSuccessfully];
+  XCTAssertNotNil(_signIn.currentUser);
+
+  [_signIn signOut];
+  XCTAssertNil(_signIn.currentUser, @"should not have a current user");
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should remove keychain");
+}
+
+- (void)testNotHandleWrongScheme {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  _authorizationService.lastAuthorizationSession.resumeResult = NO;
+  XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongSchemeURL]],
+                 @"should not handle URL");
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertFalse(_completionCalled, @"should not call delegate");
+}
+
+- (void)testNotHandleWrongPath {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongPathURL]], @"should not handle URL");
+  XCTAssertNil(_authorizationService.lastAuthorizationSession.lastResumedURL);
+  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
+  XCTAssertFalse(_completionCalled, @"should not call delegate");
+}
+
+- (void)testHandleURL_resumesPendingFlow {
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  NSURL *continueURL = [NSURL URLWithString:kContinueURL];
+  XCTAssertTrue([_signIn handleURL:continueURL]);
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationSession.lastResumedURL, continueURL);
+}
+
 #pragma mark - Helpers
 
 // Recreates `_signIn` and resets the shared completion recording state.
@@ -918,6 +1157,12 @@ static NSString *const kMultipleClaimsJsonString =
   _authorizationService.lastAuthorizationCallback(response, nil);
 }
 
+// Completes the pending authorization request with an AppAuth error (no response).
+- (void)failAuthorizationWithError:(NSError *)error {
+  XCTAssertNotNil(_authorizationService.lastAuthorizationCallback);
+  _authorizationService.lastAuthorizationCallback(nil, error);
+}
+
 // Completes the pending token request with a response built from the arguments.
 - (void)finishTokenRequestWithIDToken:(nullable NSString *)idToken
                           accessToken:(NSString *)accessToken
@@ -953,6 +1198,29 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNil(_authError);
   XCTAssertNotNil(_signIn.currentUser);
   return _signIn.currentUser;
+}
+
+// Returns the value for the query item with the given name in the array of query items.
+- (nullable NSString *)valueForQueryItemName:(NSString *)name
+                                     inArray:(NSArray<NSURLQueryItem *> *)queryItems {
+  for (NSURLQueryItem *item in queryItems) {
+    if ([item.name isEqualToString:name]) {
+      return item.value;
+    }
+  }
+  return nil;
+}
+
+// Whether or not a fetcher has been started.
+- (BOOL)isFetcherStarted {
+  NSUInteger count = _fetcherService.fetchers.count;
+  XCTAssertTrue(count <= 1, @"Only one fetcher is supported");
+  return !!count;
+}
+
+// Gets the URL being fetched.
+- (NSURL *)fetchedURL {
+  return [_fetcherService.fetchers[0] requestURL];
 }
 
 @end
@@ -1160,358 +1428,6 @@ static NSString *const kMultipleClaimsJsonString =
 }
 
 #pragma mark - Tests
-
-- (void)testOpenIDRealm {
-  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
-                                                      serverClientID:nil
-                                                        hostedDomain:nil
-                                                         openIDRealm:kOpenIDRealm];
-
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSDictionary<NSString *, NSString *> *params = _savedTokenRequest.additionalParameters;
-  XCTAssertEqual(params[kOpenIDRealmKey], kOpenIDRealm, @"OpenID Realm should match.");
-}
-
-- (void)testManualNonce {
-  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
-                                                      serverClientID:nil
-                                                        hostedDomain:nil
-                                                         openIDRealm:kOpenIDRealm];
-
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  NSString* manualNonce = @"manual_nonce";
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:@[]
-                        manualNonce:manualNonce
-                             claims:nil];
-
-  XCTAssertEqualObjects(_savedAuthorizationRequest.nonce,
-                        manualNonce,
-                        @"Provided nonce should match nonce in authorization request.");
-}
-
-- (void)testOAuthLogin_LoginHint {
-  _hint = kUserEmail;
-
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSDictionary<NSString *, NSObject *> *params = _savedAuthorizationRequest.additionalParameters;
-  XCTAssertEqualObjects(params[@"login_hint"], kUserEmail, @"login hint should match");
-}
-
-- (void)testOAuthLogin_HostedDomain {
-  _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
-                                                      serverClientID:nil
-                                                        hostedDomain:kHostedDomain
-                                                         openIDRealm:nil];
-
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSDictionary<NSString *, NSObject *> *params = _savedAuthorizationRequest.additionalParameters;
-  XCTAssertEqualObjects(params[@"hd"], kHostedDomain, @"hosted domain should match");
-}
-
-- (void)testWrapperIdentifier_PresentInAuthorizationRequestWhenSet {
-  GIDSignIn.wrapperIdentifier = @"firebase";
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSDictionary<NSString *, NSObject *> *params = _savedAuthorizationRequest.additionalParameters;
-  XCTAssertEqualObjects(params[@"gidwrapper"], @"firebase",
-                        @"The authorization request should contain the 'gidwrapper' parameter "
-                        "when set.");
-}
-
-- (void)testWrapperIdentifier_AbsentFromAuthorizationRequestWhenUnset {
-  [GIDSignInPreferences resetWrapperIdentifier];
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  NSDictionary<NSString *, NSObject *> *params = _savedAuthorizationRequest.additionalParameters;
-  XCTAssertNil(params[@"gidwrapper"],
-               @"The authorization request should not contain the 'gidwrapper' parameter "
-               "when unset.");
-}
-
-- (void)testWrapperIdentifier_DroppedValueIsIgnored {
-  XCTAssertNoThrow(GIDSignIn.wrapperIdentifier = @"firebasé",
-                   @"Setting a dropped wrapper identifier should be ignored.");
-  XCTAssertNil(GIDSignIn.wrapperIdentifier,
-               @"The wrapper identifier should be nil after a dropped assignment.");
-}
-
-- (void)testWrapperIdentifier_PresentOnRevokeURL {
-  GIDSignIn.wrapperIdentifier = @"my-sdk";
-
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-
-  [_signIn disconnectWithCompletion:nil];
-
-  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
-  NSURL *url = [self fetchedURL];
-  NSURLComponents *components = [NSURLComponents componentsWithURL:url
-                                           resolvingAgainstBaseURL:NO];
-  NSArray<NSURLQueryItem *> *queryItems = components.queryItems;
-
-  XCTAssertEqualObjects([self valueForQueryItemName:@"gidwrapper" inArray:queryItems],
-                        @"my-sdk", @"The revoke URL should contain the 'gidwrapper' parameter.");
-  XCTAssertEqualObjects([self valueForQueryItemName:kSDKVersionLoggingParameter inArray:queryItems],
-                        [GIDSignInPreferences sdkVersion],
-                        @"The revoke URL should contain the SDK version parameter.");
-  XCTAssertEqualObjects([self valueForQueryItemName:kEnvironmentLoggingParameter
-                                            inArray:queryItems],
-                        [GIDSignInPreferences environment],
-                        @"The revoke URL should contain the environment parameter.");
-  XCTAssertEqualObjects([self valueForQueryItemName:@"token" inArray:queryItems],
-                        kAccessToken, @"The revoke URL should contain the 'token' parameter.");
-}
-
-- (void)testWrapperIdentifier_AbsentFromRevokeURLWhenUnset {
-  [GIDSignInPreferences resetWrapperIdentifier];
-
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturn:_tokenResponse] lastTokenResponse];
-  [[[_tokenResponse expect] andReturn:kAccessToken] accessToken];
-
-  [_signIn disconnectWithCompletion:nil];
-
-  XCTAssertTrue([self isFetcherStarted], @"should start fetching");
-  NSURL *url = [self fetchedURL];
-  NSURLComponents *components = [NSURLComponents componentsWithURL:url
-                                           resolvingAgainstBaseURL:NO];
-  NSArray<NSURLQueryItem *> *queryItems = components.queryItems;
-
-  XCTAssertNil([self valueForQueryItemName:@"gidwrapper" inArray:queryItems],
-               @"The revoke URL should not contain the 'gidwrapper' parameter when unset.");
-  XCTAssertEqualObjects([self valueForQueryItemName:kSDKVersionLoggingParameter inArray:queryItems],
-                        [GIDSignInPreferences sdkVersion],
-                        @"The revoke URL should still contain the SDK version parameter.");
-  XCTAssertEqualObjects([self valueForQueryItemName:kEnvironmentLoggingParameter
-                                            inArray:queryItems],
-                        [GIDSignInPreferences environment],
-                        @"The revoke URL should still contain the environment parameter.");
-  XCTAssertEqualObjects([self valueForQueryItemName:@"token" inArray:queryItems],
-                        kAccessToken,
-                        @"The revoke URL should still contain the 'token' parameter.");
-}
-
-- (void)testOAuthLogin_ConsentCanceled {
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:@"access_denied"
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
-}
-
-- (void)testOAuthLogin_ModalCanceled {
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:YES];
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
-}
-
-- (void)testOAuthLogin_KeychainError {
-  // This error is going be overidden by `-[GIDSignIn errorWithString:code:]`
-  // We just need to fill in the error so that happens.
-  NSError *keychainError = [NSError errorWithDomain:@"com.googleSignIn.throwAway"
-                                               code:1
-                                           userInfo:nil];
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:[OCMArg setTo:keychainError]]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:YES
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO];
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-  XCTAssertFalse(_keychainSaved, @"should save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeKeychain);
-}
-
-- (void)testOAuthLogin_Claims_FailsWithError {
-  GIDClaim *authTimeClaim = [GIDClaim authTimeClaim];
-  GIDClaim *essentialAuthTimeClaim = [GIDClaim essentialAuthTimeClaim];
-  NSSet *conflictingClaims = [NSSet setWithObjects:authTimeClaim, essentialAuthTimeClaim, nil];
-
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                        claimsError:YES
-                     restoredSignIn:NO
-                     oldAccessToken:NO
-                        modalCancel:NO
-                useAdditionalScopes:NO
-                   additionalScopes:nil
-                        manualNonce:nil
-                             claims:conflictingClaims];
-
-  // Wait for the completion handler to be called
-  [self waitForExpectationsWithTimeout:1.0 handler:nil];
-  XCTAssertNotNil(_authError, @"An error object should have been returned.");
-  XCTAssertEqual(_authError.code, kGIDSignInErrorCodeAmbiguousClaims,
-                 @"The error code should be for ambiguous claims.");
-  XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain,
-                        @"The error domain should be the GIDSignIn error domain.");
-  XCTAssertEqualObjects(_authError.localizedDescription, kGIDClaimErrorDescription,
-                        @"The error description should clearly explain the ambiguity.");
-}
-
-- (void)testSignOut {
-#if TARGET_OS_IOS || !TARGET_OS_MACCATALYST
-//  OCMStub([_authorization authState]).andReturn(_authState);
-#endif // TARGET_OS_IOS || !TARGET_OS_MACCATALYST
-  OCMStub(
-    [_keychainStore saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef]
-  ).andDo(^(NSInvocation *invocation) {
-    self->_keychainSaved = self->_saveAuthorizationReturnValue;
-  });
-
-  // Sign in a user so that we can then sign them out.
-  [self OAuthLoginWithAddScopesFlow:NO
-                          authError:nil
-                         tokenError:nil
-            emmPasscodeInfoRequired:NO
-               claimsAsJSONRequired:NO
-                      keychainError:NO
-                     restoredSignIn:YES
-                     oldAccessToken:NO
-                        modalCancel:NO];
-
-  XCTAssertNotNil(_signIn.currentUser);
-
-  [_signIn signOut];
-  XCTAssertNil(_signIn.currentUser, @"should not have a current user");
-  XCTAssertTrue(_keychainRemoved, @"should remove keychain");
-
-  OCMVerify([_keychainStore removeAuthSessionWithError:OCMArg.anyObjectRef]);
-}
-
-- (void)testNotHandleWrongScheme {
-  XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongSchemeURL]],
-                 @"should not handle URL");
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain");
-  XCTAssertFalse(_completionCalled, @"should not call delegate");
-}
-
-- (void)testNotHandleWrongPath {
-  XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongPathURL]], @"should not handle URL");
-  XCTAssertFalse(_keychainSaved, @"should not save to keychain");
-  XCTAssertFalse(_completionCalled, @"should not call delegate");
-}
 
 #pragma mark - Test Fresh Install
 
