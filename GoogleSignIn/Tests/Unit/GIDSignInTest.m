@@ -45,11 +45,16 @@
 #import "GoogleSignIn/Tests/Unit/GIDFakeFetcher.h"
 #import "GoogleSignIn/Tests/Unit/GIDFakeFetcherService.h"
 #import "GoogleSignIn/Tests/Unit/GIDFakeMainBundle.h"
+#import "GoogleSignIn/Tests/Unit/OIDAuthState+Testing.h"
+#import "GoogleSignIn/Tests/Unit/OIDAuthorizationRequest+Testing.h"
 #import "GoogleSignIn/Tests/Unit/OIDAuthorizationResponse+Testing.h"
+#import "GoogleSignIn/Tests/Unit/OIDTokenRequest+Testing.h"
 #import "GoogleSignIn/Tests/Unit/OIDTokenResponse+Testing.h"
 
 #ifdef SWIFT_PACKAGE
 @import AppAuth;
+@import AppAuthTestHelpers;
+@import GTMAppAuthTestHelpers;
 @import GTMSessionFetcherCore;
 @import OCMock;
 #else
@@ -58,6 +63,7 @@
 #import <AppAuth/OIDAuthorizationResponse.h>
 #import <AppAuth/OIDAuthorizationService.h>
 #import <AppAuth/OIDError.h>
+#import <AppAuth/OIDFakeAuthorizationService.h>
 #import <AppAuth/OIDGrantTypes.h>
 #import <AppAuth/OIDTokenRequest.h>
 #import <AppAuth/OIDTokenResponse.h>
@@ -69,6 +75,7 @@
 #import <AppAuth/OIDAuthorizationService+Mac.h>
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
 
+// GTMAuthSessionStoreFake is only available through the GTMAppAuthTestHelpers SwiftPM product.
 #import <GTMSessionFetcher/GTMSessionFetcher.h>
 #import <OCMock/OCMock.h>
 #endif
@@ -185,6 +192,363 @@ static NSString *const kMultipleClaimsJsonString =
 
 @interface GIDSignInTest : XCTestCase {
 @private
+  OIDFakeAuthorizationService *_authorizationService;   // stands in for AppAuth
+  GTMAuthSessionStoreFake *_authSessionStore;           // stands in for the keychain
+  GIDFakeFetcherService *_fetcherService;               // records the SDK's own HTTPS requests
+  GIDFakeAuthStateMigration *_authStateMigrationService;  // records migration invocations
+  GIDFakeMainBundle *_fakeMainBundle;                   // supplies Info.plist config and schemes
+  NSUserDefaults *_testUserDefaults;                    // isolated user defaults suite
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  UIViewController *_presentingViewController;          // presentation target on iOS
+#elif TARGET_OS_OSX
+  NSWindow *_presentingWindow;                          // presentation target on macOS
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  GIDSignIn *_signIn;                                   // the instance under test
+  NSString *_hint;                                      // login hint passed to sign-in helpers
+  GIDSignInCompletion _completion;   // the shared completion that records into the two below
+  BOOL _completionCalled;            // whether _completion has been invoked
+  GIDSignInResult *_signInResult;    // result passed to _completion
+  NSError *_authError;               // error passed to _completion
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  BOOL _isEligibleForEMM;            // whether the current iOS version supports EMM
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+}
+@end
+
+@implementation GIDSignInTest
+
+#pragma mark - Lifecycle
+
+- (void)setUp {
+  [super setUp];
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  _isEligibleForEMM = [UIDevice currentDevice].systemVersion.integerValue >= 9;
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  _presentingViewController = [[UIViewController alloc] init];
+#elif TARGET_OS_OSX
+  _presentingWindow = [[NSWindow alloc] init];
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+
+  _authorizationService = [[OIDFakeAuthorizationService alloc] init];
+  _authSessionStore = [[GTMAuthSessionStoreFake alloc] init];
+  _fetcherService = [[GIDFakeFetcherService alloc] init];
+  _authStateMigrationService = [[GIDFakeAuthStateMigration alloc] init];
+  _fakeMainBundle = [[GIDFakeMainBundle alloc] initWithClientID:kClientId];
+  [_fakeMainBundle fakeAllSchemesSupported];
+
+  _testUserDefaults = [[NSUserDefaults alloc] initWithSuiteName:kUserDefaultsSuiteName];
+  [_testUserDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
+  [_testUserDefaults setBool:YES forKey:kAppHasRunBeforeKey];
+
+  _hint = nil;
+  [self resetSignIn];
+}
+
+- (void)tearDown {
+  [_testUserDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
+  [GIDSignInPreferences resetWrapperIdentifier];
+  [super tearDown];
+}
+
+#pragma mark - Tests
+
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+- (void)testConfigureSucceeds {
+  if (@available(iOS 14, *)) {
+    XCTestExpectation *configureSucceedsExpecation =
+        [self expectationWithDescription:@"Configure succeeds expectation"];
+
+    GACAppCheckToken *token = [[GACAppCheckToken alloc] initWithToken:@"foo"
+                                                       expirationDate:[NSDate distantFuture]];
+    GIDAppCheckProviderFake *fakeProvider =
+        [[GIDAppCheckProviderFake alloc] initWithAppCheckToken:token error:nil];
+    GIDAppCheck *appCheck = [[GIDAppCheck alloc] initWithAppCheckProvider:fakeProvider
+                                                             userDefaults:_testUserDefaults];
+
+    GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                       authStateMigrationService:_authStateMigrationService
+                                                        appCheck:appCheck
+                                                          bundle:_fakeMainBundle
+                                                    userDefaults:_testUserDefaults
+                                            authorizationService:_authorizationService
+                                                  fetcherService:_fetcherService];
+    [signIn configureWithCompletion:^(NSError *_Nullable error) {
+      XCTAssertNil(error);
+      [configureSucceedsExpecation fulfill];
+    }];
+
+    [self waitForExpectations:@[ configureSucceedsExpecation ] timeout:1];
+    XCTAssertTrue(appCheck.isPrepared);
+  }
+}
+
+- (void)testConfigureFailsWithProviderError {
+  if (@available(iOS 14, *)) {
+    XCTestExpectation *configureFailsExpecation =
+        [self expectationWithDescription:@"Configure fails expectation"];
+
+    NSError *expectedError = [NSError errorWithDomain:kGIDAppCheckErrorDomain
+                                                 code:kGIDAppCheckProviderFakeError
+                                             userInfo:nil];
+    GIDAppCheckProviderFake *fakeProvider =
+        [[GIDAppCheckProviderFake alloc] initWithAppCheckToken:nil error:expectedError];
+    GIDAppCheck *appCheck = [[GIDAppCheck alloc] initWithAppCheckProvider:fakeProvider
+                                                             userDefaults:_testUserDefaults];
+
+    GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                       authStateMigrationService:_authStateMigrationService
+                                                        appCheck:appCheck
+                                                          bundle:_fakeMainBundle
+                                                    userDefaults:_testUserDefaults
+                                            authorizationService:_authorizationService
+                                                  fetcherService:_fetcherService];
+
+    // Should fail and stay unprepared when the provider returns an error
+    [signIn configureWithCompletion:^(NSError *_Nullable error) {
+      XCTAssertNotNil(error);
+      XCTAssertEqualObjects(error, expectedError);
+      [configureFailsExpecation fulfill];
+    }];
+
+    [self waitForExpectations:@[ configureFailsExpecation ] timeout:1];
+    XCTAssertFalse(appCheck.isPrepared);
+  }
+}
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+
+- (void)testInitWithKeychainStore {
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+  XCTAssertNotNil(signIn.configuration);
+  XCTAssertEqualObjects(signIn.configuration.clientID, kClientId);
+  XCTAssertNil(signIn.configuration.serverClientID);
+  XCTAssertNil(signIn.configuration.hostedDomain);
+  XCTAssertNil(signIn.configuration.openIDRealm);
+}
+
+- (void)testInitWithKeychainStore_noConfig {
+  [_fakeMainBundle fakeWithClientID:nil
+                     serverClientID:nil
+                       hostedDomain:nil
+                        openIDRealm:nil];
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+  XCTAssertNil(signIn.configuration);
+}
+
+- (void)testInitWithKeychainStore_fullConfig {
+  [_fakeMainBundle fakeWithClientID:kClientId
+                     serverClientID:kServerClientId
+                       hostedDomain:kFakeHostedDomain
+                        openIDRealm:kOpenIDRealm];
+
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+  XCTAssertNotNil(signIn.configuration);
+  XCTAssertEqualObjects(signIn.configuration.clientID, kClientId);
+  XCTAssertEqualObjects(signIn.configuration.serverClientID, kServerClientId);
+  XCTAssertEqualObjects(signIn.configuration.hostedDomain, kFakeHostedDomain);
+  XCTAssertEqualObjects(signIn.configuration.openIDRealm, kOpenIDRealm);
+}
+
+- (void)testInitWithKeychainStore_invalidConfig {
+  [_fakeMainBundle fakeWithClientID:@[ @"bad", @"config", @"values" ]
+                     serverClientID:nil
+                       hostedDomain:nil
+                        openIDRealm:nil];
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+  XCTAssertNil(signIn.configuration);
+}
+
+- (void)testInitWithKeychainStore_attemptsMigration {
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Callback should be called."];
+  _authStateMigrationService.migrationInvokedCallback =
+      ^(NSURL *tokenURL, NSString *callbackPath, BOOL isFreshInstall) {
+        XCTAssertFalse(isFreshInstall);
+        [expectation fulfill];
+      };
+
+  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                                     authStateMigrationService:_authStateMigrationService
+                                                        bundle:_fakeMainBundle
+                                                  userDefaults:_testUserDefaults
+                                          authorizationService:_authorizationService
+                                                fetcherService:_fetcherService];
+
+  XCTAssertNotNil(signIn.configuration);
+  [self waitForExpectationsWithTimeout:1 handler:nil];
+}
+
+- (void)testRestorePreviousSignInNoRefresh_hasPreviousUser {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:[OIDTokenResponse fatIDToken]
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+
+  XCTAssertTrue([_signIn restorePreviousSignInNoRefresh]);
+  XCTAssertEqualObjects(_signIn.currentUser.userID, kUserID);
+  XCTAssertEqualObjects(_signIn.currentUser.profile.name, kFatName);
+  XCTAssertEqualObjects(_signIn.currentUser.profile.email, kFatEmail);
+  XCTAssertEqualObjects(_signIn.currentUser.accessToken.tokenString, kAccessToken);
+}
+
+- (void)testRestoredPreviousSignInNoRefresh_hasNoPreviousUser {
+  XCTAssertFalse([_signIn restorePreviousSignInNoRefresh]);
+  XCTAssertNil(_signIn.currentUser);
+}
+
+- (void)testHasPreviousSignIn_HasBeenAuthenticated {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  XCTAssertTrue([_signIn hasPreviousSignIn], @"should return |YES|");
+  XCTAssertNotNil(_authSessionStore.savedAuthSession, @"should not remove keychain");
+  XCTAssertFalse(_completionCalled, @"should not call delegate");
+  XCTAssertNil(_authError, @"should have no error");
+}
+
+- (void)testHasPreviousSignIn_HasNotBeenAuthenticated {
+  OIDAuthState *unauthorizedState =
+      [[OIDAuthState alloc] initWithAuthorizationResponse:[OIDAuthorizationResponse testInstance]];
+  [self storeSessionWithAuthState:unauthorizedState];
+  XCTAssertFalse([_signIn hasPreviousSignIn], @"should return |NO|");
+  XCTAssertNotNil(_authSessionStore.savedAuthSession, @"should not remove keychain");
+  XCTAssertFalse(_completionCalled, @"should not call delegate");
+}
+
+- (void)testRestorePreviousSignInWhenSignedOut {
+  OIDAuthState *unauthorizedState =
+      [[OIDAuthState alloc] initWithAuthorizationResponse:[OIDAuthorizationResponse testInstance]];
+  [self storeSessionWithAuthState:unauthorizedState];
+
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Callback should be called."];
+
+  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser *_Nullable user,
+                                                 NSError *_Nullable error) {
+    [expectation fulfill];
+    XCTAssertNil(user);
+    XCTAssertNotNil(error, @"error should not have been nil");
+    XCTAssertEqualObjects(error.domain,
+                          kGIDSignInErrorDomain,
+                          @"error domain should have been the sign-in error domain.");
+    XCTAssertEqual(error.code,
+                   kGIDSignInErrorCodeHasNoAuthInKeychain,
+                   @"error code should have been the 'NoAuthInKeychain' error code.");
+  }];
+
+  [self waitForExpectationsWithTimeout:1 handler:nil];
+}
+
+- (void)testNotRestorePreviousSignInWhenSignedOutAndCompletionIsNil {
+  OIDAuthState *unauthorizedState =
+      [[OIDAuthState alloc] initWithAuthorizationResponse:[OIDAuthorizationResponse testInstance]];
+  [self storeSessionWithAuthState:unauthorizedState];
+
+  [_signIn restorePreviousSignInWithCompletion:nil];
+
+  XCTAssertNil(_signIn.currentUser);
+}
+
+- (void)testRestorePreviousSignInWhenCompletionIsNil {
+  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                 accessToken:kAccessToken
+                                                   expiresIn:@(3600)]];
+  XCTAssertNil(_signIn.currentUser);
+
+  [_signIn restorePreviousSignInWithCompletion:nil];
+
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Main queue drained"];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [expectation fulfill];
+  });
+  [self waitForExpectations:@[ expectation ] timeout:1];
+
+  XCTAssertNotNil(_signIn.currentUser);
+  XCTAssertEqual(_authorizationService.tokenRequestCount, 0u);
+}
+
+#pragma mark - Helpers
+
+// Recreates `_signIn` and resets the shared completion recording state.
+- (void)resetSignIn {
+  _completionCalled = NO;
+  _signInResult = nil;
+  _authError = nil;
+
+  _signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                           authStateMigrationService:_authStateMigrationService
+                                              bundle:_fakeMainBundle
+                                        userDefaults:_testUserDefaults
+                                authorizationService:_authorizationService
+                                      fetcherService:_fetcherService];
+
+  __weak GIDSignInTest *weakSelf = self;
+  _completion = ^(GIDSignInResult *_Nullable signInResult, NSError *_Nullable error) {
+    GIDSignInTest *strongSelf = weakSelf;
+    if (!strongSelf) {
+      return;
+    }
+    if (!signInResult) {
+      XCTAssertNotNil(error, @"should have an error if the signInResult is nil");
+    }
+    XCTAssertFalse(strongSelf->_completionCalled, @"callback already called");
+    strongSelf->_completionCalled = YES;
+    strongSelf->_signInResult = signInResult;
+    strongSelf->_authError = error;
+  };
+}
+
+// Returns a fat ID token with an expiration date in the future.
+- (NSString *)freshFatIDToken {
+  NSTimeInterval exp = [[NSDate date] timeIntervalSince1970] + kAccessTokenExpiresIn;
+  return [OIDTokenResponse idTokenWithSub:kUserID exp:@(exp) fat:YES];
+}
+
+// Returns an OIDAuthState holding a token response built from the arguments (fat ID token by
+// default).
+- (OIDAuthState *)authStateWithIDToken:(nullable NSString *)idToken
+                           accessToken:(NSString *)accessToken
+                             expiresIn:(nullable NSNumber *)expiresIn {
+  OIDTokenResponse *tokenResponse =
+      [OIDTokenResponse testInstanceWithIDToken:idToken ?: [self freshFatIDToken]
+                                    accessToken:accessToken
+                                      expiresIn:expiresIn
+                                   refreshToken:kRefreshToken
+                                   tokenRequest:nil];
+  return [OIDAuthState testInstanceWithTokenResponse:tokenResponse];
+}
+
+// Stores a GTMAuthSession for `authState` in the fake store, as a previous sign-in would have.
+- (GTMAuthSession *)storeSessionWithAuthState:(OIDAuthState *)authState {
+  GTMAuthSession *session = [[GTMAuthSession alloc] initWithAuthState:authState];
+  _authSessionStore.savedAuthSession = session;
+  return session;
+}
+
+@end
+
+// The GIDSignIn tests that still use OCMock. They move into GIDSignInTest a group at a time,
+// and this class is removed once it is empty.
+@interface GIDSignInOCMockTest : XCTestCase {
+@private
   // Whether or not the OS version is eligible for EMM.
   BOOL _isEligibleForEMM;
 
@@ -278,7 +642,7 @@ static NSString *const kMultipleClaimsJsonString =
 }
 @end
 
-@implementation GIDSignInTest
+@implementation GIDSignInOCMockTest
 
 #pragma mark - Lifecycle
 
@@ -352,9 +716,9 @@ static NSString *const kMultipleClaimsJsonString =
                                       fetcherService:_fetcherService];
   _hint = nil;
 
-  __weak GIDSignInTest *weakSelf = self;
+  __weak GIDSignInOCMockTest *weakSelf = self;
   _completion = ^(GIDSignInResult *_Nullable signInResult, NSError * _Nullable error) {
-    GIDSignInTest *strongSelf = weakSelf;
+    GIDSignInOCMockTest *strongSelf = weakSelf;
     if (!signInResult) {
       XCTAssertNotNil(error, @"should have an error if the signInResult is nil");
     }
@@ -372,6 +736,11 @@ static NSString *const kMultipleClaimsJsonString =
   OCMVerifyAll(_user);
   OCMVerifyAll(_oidAuthorizationService);
 
+  // The alloc stubs on these class mocks outlive the test. Stop them so they don't leak into
+  // GIDSignInTest.
+  [_authState stopMocking];
+  [_authorization stopMocking];
+
   [_testUserDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
 
   [GIDSignInPreferences resetWrapperIdentifier];
@@ -379,285 +748,6 @@ static NSString *const kMultipleClaimsJsonString =
 }
 
 #pragma mark - Tests
-
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-- (void)testConfigureSucceeds {
-  if (@available(iOS 14, *)) {
-    XCTestExpectation *configureSucceedsExpecation =
-    [self expectationWithDescription:@"Configure succeeds expectation"];
-
-    GACAppCheckToken *token = [[GACAppCheckToken alloc] initWithToken:@"foo"
-                                                       expirationDate:[NSDate distantFuture]];
-    GIDAppCheckProviderFake *fakeProvider =
-        [[GIDAppCheckProviderFake alloc] initWithAppCheckToken:token error:nil];
-    GIDAppCheck *appCheck = [[GIDAppCheck alloc] initWithAppCheckProvider:fakeProvider
-                                                             userDefaults:_testUserDefaults];
-
-    GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_keychainStore
-                                       authStateMigrationService:_authStateMigrationService
-                                                        appCheck:appCheck
-                                                          bundle:_fakeMainBundle
-                                                    userDefaults:_testUserDefaults
-                                            authorizationService:_oidAuthorizationService
-                                                  fetcherService:_fetcherService];
-    [signIn configureWithCompletion:^(NSError * _Nullable error) {
-      XCTAssertNil(error);
-      [configureSucceedsExpecation fulfill];
-    }];
-
-    [self waitForExpectations:@[configureSucceedsExpecation] timeout:1];
-    XCTAssertTrue(appCheck.isPrepared);
-  }
-}
-
-- (void)testConfigureFailsWithProviderError {
-  if (@available(iOS 14, *)) {
-    XCTestExpectation *configureFailsExpecation =
-    [self expectationWithDescription:@"Configure fails expectation"];
-
-    NSError *expectedError = [NSError errorWithDomain:kGIDAppCheckErrorDomain
-                                                 code:kGIDAppCheckProviderFakeError
-                                             userInfo:nil];
-    GIDAppCheckProviderFake *fakeProvider =
-        [[GIDAppCheckProviderFake alloc] initWithAppCheckToken:nil error:expectedError];
-    GIDAppCheck *appCheck =
-        [[GIDAppCheck alloc] initWithAppCheckProvider:fakeProvider
-                                         userDefaults:_testUserDefaults];
-
-    GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_keychainStore
-                                       authStateMigrationService:_authStateMigrationService
-                                                        appCheck:appCheck
-                                                          bundle:_fakeMainBundle
-                                                    userDefaults:_testUserDefaults
-                                            authorizationService:_oidAuthorizationService
-                                                  fetcherService:_fetcherService];
-
-    // Should fail and stay unprepared when the provider returns an error
-    [signIn configureWithCompletion:^(NSError * _Nullable error) {
-      XCTAssertNotNil(error);
-      XCTAssertEqualObjects(error, expectedError);
-      [configureFailsExpecation fulfill];
-    }];
-
-    [self waitForExpectations:@[configureFailsExpecation] timeout:1];
-    XCTAssertFalse(appCheck.isPrepared);
-  }
-}
-#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-
-- (void)testInitWithKeychainStore {
-  GTMKeychainStore *store = [[GTMKeychainStore alloc] initWithItemName:@"foo"];
-  GIDSignIn *signIn;
-  signIn = [[GIDSignIn alloc] initWithKeychainStore:store
-                          authStateMigrationService:_authStateMigrationService
-                                             bundle:_fakeMainBundle
-                                       userDefaults:_testUserDefaults
-                               authorizationService:_oidAuthorizationService
-                                     fetcherService:_fetcherService];
-  XCTAssertNotNil(signIn.configuration);
-  XCTAssertEqual(signIn.configuration.clientID, kClientId);
-  XCTAssertNil(signIn.configuration.serverClientID);
-  XCTAssertNil(signIn.configuration.hostedDomain);
-  XCTAssertNil(signIn.configuration.openIDRealm);
-}
-
-- (void)testInitWithKeychainStore_noConfig {
-  [_fakeMainBundle fakeWithClientID:nil
-                     serverClientID:nil
-                       hostedDomain:nil
-                        openIDRealm:nil];
-  GTMKeychainStore *store = [[GTMKeychainStore alloc] initWithItemName:@"foo"];
-  GIDSignIn *signIn;
-  signIn = [[GIDSignIn alloc] initWithKeychainStore:store
-                          authStateMigrationService:_authStateMigrationService
-                                             bundle:_fakeMainBundle
-                                       userDefaults:_testUserDefaults
-                               authorizationService:_oidAuthorizationService
-                                     fetcherService:_fetcherService];
-  XCTAssertNil(signIn.configuration);
-}
-
-- (void)testInitWithKeychainStore_fullConfig {
-  [_fakeMainBundle fakeWithClientID:kClientId
-                     serverClientID:kServerClientId
-                       hostedDomain:kFakeHostedDomain
-                        openIDRealm:kOpenIDRealm];
-
-  GTMKeychainStore *store = [[GTMKeychainStore alloc] initWithItemName:@"foo"];
-  GIDSignIn *signIn;
-  signIn = [[GIDSignIn alloc] initWithKeychainStore:store
-                          authStateMigrationService:_authStateMigrationService
-                                             bundle:_fakeMainBundle
-                                       userDefaults:_testUserDefaults
-                               authorizationService:_oidAuthorizationService
-                                     fetcherService:_fetcherService];
-  XCTAssertNotNil(signIn.configuration);
-  XCTAssertEqual(signIn.configuration.clientID, kClientId);
-  XCTAssertEqual(signIn.configuration.serverClientID, kServerClientId);
-  XCTAssertEqual(signIn.configuration.hostedDomain, kFakeHostedDomain);
-  XCTAssertEqual(signIn.configuration.openIDRealm, kOpenIDRealm);
-}
-
-- (void)testInitWithKeychainStore_invalidConfig {
-  [_fakeMainBundle fakeWithClientID:@[ @"bad", @"config", @"values" ]
-                     serverClientID:nil
-                       hostedDomain:nil
-                        openIDRealm:nil];
-  GTMKeychainStore *store = [[GTMKeychainStore alloc] initWithItemName:@"foo"];
-  GIDSignIn *signIn;
-  signIn = [[GIDSignIn alloc] initWithKeychainStore:store
-                          authStateMigrationService:_authStateMigrationService
-                                             bundle:_fakeMainBundle
-                                       userDefaults:_testUserDefaults
-                               authorizationService:_oidAuthorizationService
-                                     fetcherService:_fetcherService];
-  XCTAssertNil(signIn.configuration);
-}
-
-- (void)testInitWithKeychainStore_attemptsMigration {
-  XCTestExpectation *expectation = [self expectationWithDescription:@"Callback should be called."];
-  _authStateMigrationService.migrationInvokedCallback =
-    ^(NSURL *tokenURL, NSString *callbackPath, BOOL isFreshInstall) {
-      XCTAssertFalse(isFreshInstall);
-      [expectation fulfill];
-    };
-
-  GTMKeychainStore *store = [[GTMKeychainStore alloc] initWithItemName:kKeychainName];
-  GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:store
-                                     authStateMigrationService:_authStateMigrationService
-                                                        bundle:_fakeMainBundle
-                                                  userDefaults:_testUserDefaults
-                                          authorizationService:_oidAuthorizationService
-                                                fetcherService:_fetcherService];
-
-  XCTAssertNotNil(signIn.configuration);
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-}
-
-- (void)testRestorePreviousSignInNoRefresh_hasPreviousUser {
-  [[[_authorization stub] andReturn:_authState] authState];
-#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  [[_authorization expect] setDelegate:OCMOCK_ANY];
-#endif // TARGET_OS_IOS || !TARGET_OS_MACCATALYST
-  OCMStub([_authState lastTokenResponse]).andReturn(_tokenResponse);
-  OCMStub([_authState refreshToken]).andReturn(kRefreshToken);
-  [[_authState expect] setStateChangeDelegate:OCMOCK_ANY];
-
-  id idTokenDecoded = OCMClassMock([OIDIDToken class]);
-  OCMStub([idTokenDecoded alloc]).andReturn(idTokenDecoded);
-  OCMStub([idTokenDecoded initWithIDTokenString:OCMOCK_ANY]).andReturn(idTokenDecoded);
-  OCMStub([idTokenDecoded subject]).andReturn(kFakeGaiaID);
-
-  // Mock generating the token snapshot (tokens, granted scopes and GIDConfiguration) when
-  // initializing GIDGoogleUser.
-  OIDAuthorizationResponse *authResponse =
-      [OIDAuthorizationResponse testInstance];
-
-  OCMStub([_authState lastAuthorizationResponse]).andReturn(authResponse);
-  OCMStub([_tokenResponse idToken]).andReturn(kFakeIDToken);
-  OCMStub([_tokenResponse request]).andReturn(_tokenRequest);
-  OCMStub([_tokenRequest additionalParameters]).andReturn(nil);
-  OCMStub([_tokenResponse accessToken]).andReturn(kAccessToken);
-  OCMStub([_tokenResponse accessTokenExpirationDate]).andReturn(nil);
-  OCMStub([_tokenResponse scope]).andReturn(nil);
-
-  [_signIn restorePreviousSignInNoRefresh];
-
-  [idTokenDecoded verify];
-  XCTAssertEqual(_signIn.currentUser.userID, kFakeGaiaID);
-
-  [idTokenDecoded stopMocking];
-}
-
-- (void)testRestoredPreviousSignInNoRefresh_hasNoPreviousUser {
-  [[[_authorization expect] andReturn:nil] authState];
-
-  [_signIn restorePreviousSignInNoRefresh];
-
-  [_authorization verify];
-  XCTAssertNil(_signIn.currentUser);
-}
-
-- (void)testHasPreviousSignIn_HasBeenAuthenticated {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturnValue:[NSNumber numberWithBool:YES]] isAuthorized];
-  XCTAssertTrue([_signIn hasPreviousSignIn], @"should return |YES|");
-  [_authorization verify];
-  [_authState verify];
-  XCTAssertFalse(_keychainRemoved, @"should not remove keychain");
-  XCTAssertFalse(_completionCalled, @"should not call delegate");
-  XCTAssertNil(_authError, @"should have no error");
-}
-
-- (void)testHasPreviousSignIn_HasNotBeenAuthenticated {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturnValue:[NSNumber numberWithBool:NO]] isAuthorized];
-  XCTAssertFalse([_signIn hasPreviousSignIn], @"should return |NO|");
-  [_authorization verify];
-  [_authState verify];
-  XCTAssertFalse(_keychainRemoved, @"should not remove keychain");
-  XCTAssertFalse(_completionCalled, @"should not call delegate");
-}
-
-- (void)testRestorePreviousSignInWhenSignedOut {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturnValue:[NSNumber numberWithBool:NO]] isAuthorized];
-  _completionCalled = NO;
-  _authError = nil;
-
-  XCTestExpectation *expectation = [self expectationWithDescription:@"Callback should be called."];
-
-  [_signIn restorePreviousSignInWithCompletion:^(GIDGoogleUser *_Nullable user,
-                                                 NSError * _Nullable error) {
-    [expectation fulfill];
-    XCTAssertNotNil(error, @"error should not have been nil");
-    XCTAssertEqual(error.domain,
-                   kGIDSignInErrorDomain,
-                   @"error domain should have been the sign-in error domain.");
-    XCTAssertEqual(error.code,
-                   kGIDSignInErrorCodeHasNoAuthInKeychain,
-                   @"error code should have been the 'NoAuthInKeychain' error code.");
-  }];
-
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-  [_authorization verify];
-  [_authState verify];
-}
-
-- (void)testNotRestorePreviousSignInWhenSignedOutAndCompletionIsNil {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[[_authState expect] andReturnValue:[NSNumber numberWithBool:NO]] isAuthorized];
-
-  [_signIn restorePreviousSignInWithCompletion:nil];
-
-  XCTAssertNil(_signIn.currentUser);
-}
-
-- (void)testRestorePreviousSignInWhenCompletionIsNil {
-  [[[_authorization expect] andReturn:_authState] authState];
-  [[_keychainStore expect] saveAuthSession:OCMOCK_ANY error:[OCMArg anyObjectRef]];
-  [[[_authState expect] andReturnValue:[NSNumber numberWithBool:YES]] isAuthorized];
-
-  OIDTokenResponse *tokenResponse =
-      [OIDTokenResponse testInstanceWithIDToken:[OIDTokenResponse fatIDToken]
-                                    accessToken:kAccessToken
-                                      expiresIn:nil
-                                   refreshToken:kRefreshToken
-                                   tokenRequest:nil];
-
-  [[[_authState stub] andReturn:tokenResponse] lastTokenResponse];
-
-  // TODO: Create a real GIDGoogleUser to verify the signed in user value(#306).
-  [[[_user stub] andReturn:_user] alloc];
-  (void)[[[_user expect] andReturn:_user] initWithAuthState:OCMOCK_ANY
-                                                profileData:OCMOCK_ANY
-                                       authorizationService:OCMOCK_ANY];
-  XCTAssertNil(_signIn.currentUser);
-
-  [_signIn restorePreviousSignInWithCompletion:nil];
-
-  XCTAssertNotNil(_signIn.currentUser);
-}
 
 - (void)testOAuthLogin {
   OCMStub(
