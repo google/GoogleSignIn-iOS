@@ -424,6 +424,24 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   [self signInWithOptions:options];
 }
 
+- (void)addScopes:(NSArray<NSString *> *)scopes
+                     forUser:(GIDGoogleUser *)user
+    presentingViewController:(UIViewController *)presentingViewController
+                  completion:(nullable GIDSignInCompletion)completion {
+  if (user != self.currentUser) {
+    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
+                                         code:kGIDSignInErrorCodeMismatchWithCurrentUser
+                                     userInfo:nil];
+    if (completion) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        completion(nil, error);
+      });
+    }
+    return;
+  }
+  [self addScopes:scopes presentingViewController:presentingViewController completion:completion];
+}
+
 #elif TARGET_OS_OSX
 
 - (void)signInWithPresentingWindow:(NSWindow *)presentingWindow
@@ -562,6 +580,24 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   options.scopes = [grantedScopes allObjects];
 
   [self signInWithOptions:options];
+}
+
+- (void)addScopes:(NSArray<NSString *> *)scopes
+             forUser:(GIDGoogleUser *)user
+    presentingWindow:(NSWindow *)presentingWindow
+          completion:(nullable GIDSignInCompletion)completion {
+  if (user != self.currentUser) {
+    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
+                                         code:kGIDSignInErrorCodeMismatchWithCurrentUser
+                                     userInfo:nil];
+    if (completion) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        completion(nil, error);
+      });
+    }
+    return;
+  }
+  [self addScopes:scopes presentingWindow:presentingWindow completion:completion];
 }
 
 #endif // TARGET_OS_OSX

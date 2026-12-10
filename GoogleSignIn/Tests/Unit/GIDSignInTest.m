@@ -738,6 +738,96 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
 }
 
+- (void)testAddScopesForUser_currentUser {
+  GIDGoogleUser *user = [self signInSuccessfully];
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  __block GIDSignInResult *addScopesResult;
+  __block NSError *addScopesError;
+  [_signIn addScopes:@[ kNewScope ]
+                       forUser:user
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+      presentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+              presentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    addScopesResult = signInResult;
+    addScopesError = error;
+    [addScopesExpectation fulfill];
+  }];
+
+  NSArray<NSString *> *requestedScopes =
+      [_authorizationService.lastAuthorizationRequest.scope componentsSeparatedByString:@" "];
+  XCTAssertTrue([requestedScopes containsObject:kNewScope]);
+
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+
+  XCTAssertNil(addScopesError);
+  XCTAssertEqual(addScopesResult.user, user);
+}
+
+// Verifies that a user who is no longer the current user (e.g. kept across a sign-out and a new
+// sign-in) gets the mismatch error and starts no consent flow.
+- (void)testAddScopesForUser_previousUser {
+  GIDGoogleUser *currentUser = [self signInSuccessfully];
+  OIDAuthorizationRequest *signInRequest = _authorizationService.lastAuthorizationRequest;
+  GIDGoogleUser *previousUser = [[GIDGoogleUser alloc] initWithAuthState:[OIDAuthState testInstance]
+                                                             profileData:nil];
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  [_signIn addScopes:@[ kNewScope ]
+                       forUser:previousUser
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+      presentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+              presentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    XCTAssertNil(signInResult);
+    XCTAssertEqualObjects(error.domain, kGIDSignInErrorDomain);
+    XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
+    [addScopesExpectation fulfill];
+  }];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+
+  XCTAssertEqual(_authorizationService.lastAuthorizationRequest, signInRequest);
+  XCTAssertEqual(_signIn.currentUser, currentUser);
+}
+
+- (void)testAddScopesForUser_noCurrentUser {
+  XCTAssertNil(_signIn.currentUser);
+  GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:[OIDAuthState testInstance]
+                                                     profileData:nil];
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  [_signIn addScopes:@[ kNewScope ]
+                       forUser:user
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+      presentingViewController:_presentingViewController
+#elif TARGET_OS_OSX
+              presentingWindow:_presentingWindow
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    XCTAssertNil(signInResult);
+    XCTAssertEqualObjects(error.domain, kGIDSignInErrorDomain);
+    XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
+    [addScopesExpectation fulfill];
+  }];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+
+  XCTAssertNil(_authorizationService.lastAuthorizationRequest);
+  XCTAssertNil(_signIn.currentUser);
+}
+
 - (void)testOpenIDRealm {
   _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
                                                       serverClientID:nil

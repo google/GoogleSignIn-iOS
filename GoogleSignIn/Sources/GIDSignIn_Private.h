@@ -154,6 +154,21 @@ API_AVAILABLE(ios(14));
                   completion:(nullable GIDSignInCompletion)completion
     NS_EXTENSION_UNAVAILABLE("The add scopes flow is not supported in App Extensions.");
 
+/// Starts the consent flow of `-addScopes:presentingViewController:completion:` if `user` is the
+/// `currentUser`. Otherwise no flow starts, and `completion` is called asynchronously on the main
+/// queue with a `kGIDSignInErrorCodeMismatchWithCurrentUser` error.
+///
+/// @param scopes The scopes to ask the user to consent to.
+/// @param user The user whose grants the scopes are added to.
+/// @param presentingViewController The view controller that presents the consent flow.
+/// @param completion The block that is called on completion. This block will be called
+///     asynchronously on the main queue.
+- (void)addScopes:(NSArray<NSString *> *)scopes
+                     forUser:(GIDGoogleUser *)user
+    presentingViewController:(UIViewController *)presentingViewController
+                  completion:(nullable GIDSignInCompletion)completion
+    NS_EXTENSION_UNAVAILABLE("The add scopes flow is not supported in App Extensions.");
+
 #elif TARGET_OS_OSX
 
 /// Starts an interactive consent flow on macOS to add scopes to the current user's grants.
@@ -167,6 +182,20 @@ API_AVAILABLE(ios(14));
 /// @param completion The block that is called on completion.  This block will be called asynchronously
 ///     on the main queue.
 - (void)addScopes:(NSArray<NSString *> *)scopes
+    presentingWindow:(NSWindow *)presentingWindow
+          completion:(nullable GIDSignInCompletion)completion;
+
+/// Starts the consent flow of `-addScopes:presentingWindow:completion:` if `user` is the
+/// `currentUser`. Otherwise no flow starts, and `completion` is called asynchronously on the main
+/// queue with a `kGIDSignInErrorCodeMismatchWithCurrentUser` error.
+///
+/// @param scopes The scopes to ask the user to consent to.
+/// @param user The user whose grants the scopes are added to.
+/// @param presentingWindow The window that presents the consent flow.
+/// @param completion The block that is called on completion. This block will be called
+///     asynchronously on the main queue.
+- (void)addScopes:(NSArray<NSString *> *)scopes
+             forUser:(GIDGoogleUser *)user
     presentingWindow:(NSWindow *)presentingWindow
           completion:(nullable GIDSignInCompletion)completion;
 
