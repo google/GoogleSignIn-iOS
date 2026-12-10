@@ -163,7 +163,8 @@ typedef enum {
       [self->_alertPresenter presentAlert:alert overKeyWindow:keyWindow];
     } else {
       // Should not happen but just in case.
-      finish();
+      clearPendingDialog();
+      completion(YES);
     }
   });
 }

@@ -18,7 +18,6 @@
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 #import <Foundation/Foundation.h>
-#import <UIKit/UIKit.h>
 
 #import "GoogleSignIn/Sources/GIDApplication/API/GIDApplication.h"
 #import "GoogleSignIn/Sources/GIDEMMAlertPresenter/API/GIDEMMAlertPresenter.h"
