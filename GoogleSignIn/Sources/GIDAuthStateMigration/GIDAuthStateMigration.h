@@ -39,12 +39,9 @@ NS_ASSUME_NONNULL_BEGIN
                          userDefaults:(NSUserDefaults *)userDefaults
                                bundle:(id<GIDBundle>)bundle NS_DESIGNATED_INITIALIZER;
 
-/// Creates an instance that reads the legacy keychain through `GIDSystemLegacyKeychain`.
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
-                         userDefaults:(NSUserDefaults *)userDefaults
-                               bundle:(id<GIDBundle>)bundle;
-
-/// Same as above, using `[NSUserDefaults standardUserDefaults]` and `[NSBundle mainBundle]`.
+/// Creates an instance that reads the legacy keychain through `GIDSystemLegacyKeychain`, records
+/// the migration checks in `[NSUserDefaults standardUserDefaults]` and matches legacy fingerprints
+/// against `[NSBundle mainBundle]`.
 - (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore;
 
 /// Perform necessary migrations from legacy auth state storage to most recent GTMAppAuth version.

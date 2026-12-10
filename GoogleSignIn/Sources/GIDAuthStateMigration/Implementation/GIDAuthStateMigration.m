@@ -67,17 +67,9 @@ static NSString *const kFingerprintService = @"fingerprint";
   return self;
 }
 
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
-                         userDefaults:(NSUserDefaults *)userDefaults
-                               bundle:(id<GIDBundle>)bundle {
-  return [self initWithKeychainStore:keychainStore
-                      legacyKeychain:[[GIDSystemLegacyKeychain alloc] init]
-                        userDefaults:userDefaults
-                              bundle:bundle];
-}
-
 - (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore {
   return [self initWithKeychainStore:keychainStore
+                      legacyKeychain:[[GIDSystemLegacyKeychain alloc] init]
                         userDefaults:[NSUserDefaults standardUserDefaults]
                               bundle:[NSBundle mainBundle]];
 }

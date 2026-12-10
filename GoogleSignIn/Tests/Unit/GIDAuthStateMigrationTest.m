@@ -148,6 +148,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -172,6 +173,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -257,6 +259,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -273,6 +276,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)testMigrateIfNeeded_isFreshInstall {
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
