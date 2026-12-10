@@ -257,6 +257,7 @@ NS_ASSUME_NONNULL_BEGIN
 #endif // TARGET_OS_OSX
 
 - (void)testMigrateIfNeeded_HasPreviousMigration {
+  [self seedLegacyAuthState];
 #if TARGET_OS_OSX
   [_userDefaults setBool:YES forKey:kDataProtectedMigrationCheckPerformedKey];
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
@@ -272,14 +273,18 @@ NS_ASSUME_NONNULL_BEGIN
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
 #if TARGET_OS_OSX
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
+  XCTAssertNotNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 #endif // TARGET_OS_OSX
 }
 
 - (void)testMigrateIfNeeded_isFreshInstall {
+  [self seedLegacyAuthState];
+
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
                                             legacyKeychain:_legacyKeychain
@@ -289,8 +294,10 @@ NS_ASSUME_NONNULL_BEGIN
                             callbackPath:kCallbackPath
                           isFreshInstall:YES];
 
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
 #if TARGET_OS_OSX
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
+  XCTAssertNotNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 #endif // TARGET_OS_OSX
@@ -303,6 +310,20 @@ NS_ASSUME_NONNULL_BEGIN
 // Generate the service name for the stored additional token request parameters string.
 - (NSString *)additionalTokenRequestParametersKeyFromFingerprint:(NSString *)fingerprint {
   return [NSString stringWithFormat:@"%@%@", fingerprint, kAdditionalTokenRequestParametersPostfix];
+}
+
+// Seeds the legacy auth state that a migration on the current platform would move into
+// |_keychainStore|: a session in the file-based keychain on macOS, pre-5.0 keychain items on iOS.
+- (void)seedLegacyAuthState {
+#if TARGET_OS_OSX
+  GTMAuthSession *authSession =
+      [[GTMAuthSession alloc] initWithAuthState:[OIDAuthState testInstance]];
+  NSError *error;
+  [_realLegacyGTMKeychainStore saveAuthSession:authSession error:&error];
+  XCTAssertNil(error);
+#elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint];
+#endif // TARGET_OS_OSX
 }
 
 // Seeds the legacy keychain items that a pre-5.0 authorization with `fingerprint` would have
