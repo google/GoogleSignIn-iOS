@@ -217,10 +217,7 @@ NS_ASSUME_NONNULL_BEGIN
       [migration extractAuthSessionWithTokenURL:[NSURL URLWithString:kTokenURL]
                                    callbackPath:kCallbackPath];
 
-  XCTAssertNotNil(authorization);
-  XCTAssertEqualObjects(
-      authorization.authState.lastTokenResponse.request.additionalParameters[@"param3"],
-      @"value3");
+  [self assertMigratedAuthSession:authorization];
 }
 
 - (void)testExtractAuthorization_HostedDomain {
@@ -235,10 +232,7 @@ NS_ASSUME_NONNULL_BEGIN
       [migration extractAuthSessionWithTokenURL:[NSURL URLWithString:kTokenURL]
                                    callbackPath:kCallbackPath];
 
-  XCTAssertNotNil(authorization);
-  XCTAssertEqualObjects(
-      authorization.authState.lastTokenResponse.request.additionalParameters[@"param3"],
-      @"value3");
+  [self assertMigratedAuthSession:authorization];
 }
 
 - (void)testExtractAuthorization_NoFingerprint {
@@ -310,6 +304,16 @@ NS_ASSUME_NONNULL_BEGIN
 // Generate the service name for the stored additional token request parameters string.
 - (NSString *)additionalTokenRequestParametersKeyFromFingerprint:(NSString *)fingerprint {
   return [NSString stringWithFormat:@"%@%@", fingerprint, kAdditionalTokenRequestParametersPostfix];
+}
+
+// Asserts that `authSession` carries the client ID and redirect URI derived from the saved
+// fingerprint, and the additional token request parameters from the legacy keychain.
+- (void)assertMigratedAuthSession:(nullable GTMAuthSession *)authSession {
+  XCTAssertNotNil(authSession);
+  OIDTokenRequest *request = authSession.authState.lastTokenResponse.request;
+  XCTAssertEqualObjects(request.clientID, kClientID);
+  XCTAssertEqualObjects(request.redirectURL.absoluteString, kRedirectURI);
+  XCTAssertEqualObjects(request.additionalParameters[@"param3"], @"value3");
 }
 
 // Seeds the legacy auth state that a migration on the current platform would move into
