@@ -23,13 +23,12 @@
 #endif // TARGET_OS_OSX
 
 @import GTMAppAuth;
+@import GTMAppAuthTestHelpers;
 
 #ifdef SWIFT_PACKAGE
 @import AppAuth;
-@import GTMAppAuthTestHelpers;
 #else
 #import <AppAuth/AppAuth.h>
-// GTMKeychainHelperFake is only available through the GTMAppAuthTestHelpers SwiftPM product.
 #endif
 
 static NSString *const kTokenURL = @"https://host.com/example/token/url";
