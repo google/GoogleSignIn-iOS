@@ -43,7 +43,7 @@ let package = Package(
   dependencies: [
     .package(
       url: "https://github.com/openid/AppAuth-iOS.git",
-      from: "3.0.0"),
+      from: "3.1.0"),
     .package(
       url: "https://github.com/google/app-check.git",
       "11.0.0" ..< "13.0.0"),
@@ -106,6 +106,7 @@ let package = Package(
         "GoogleSignIn",
         .product(name: "OCMock", package: "ocmock"),
         .product(name: "AppAuth", package: "AppAuth-iOS"),
+        .product(name: "AppAuthTestHelpers", package: "AppAuth-iOS"),
         .product(name: "AppCheckCore", package: "app-check"),
         .product(name: "GTMAppAuth", package: "GTMAppAuth"),
         .product(name: "GTMSessionFetcherCore", package: "gtm-session-fetcher"),
