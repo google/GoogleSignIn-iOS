@@ -27,6 +27,7 @@
 @import GoogleSignIn;
 
 @import GTMAppAuth;
+@import GTMAppAuthTestHelpers;
 
 #import "GoogleSignIn/Sources/GIDGoogleUser_Private.h"
 #import "GoogleSignIn/Sources/GIDSignIn_Private.h"
@@ -58,7 +59,6 @@
 #ifdef SWIFT_PACKAGE
 @import AppAuth;
 @import AppAuthTestHelpers;
-@import GTMAppAuthTestHelpers;
 @import GTMSessionFetcherCore;
 #else
 #import <AppAuth/OIDAuthState.h>
@@ -78,7 +78,6 @@
 #import <AppAuth/OIDAuthorizationService+Mac.h>
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
 
-// GTMAuthSessionStoreFake is only available through the GTMAppAuthTestHelpers SwiftPM product.
 #import <GTMSessionFetcher/GTMSessionFetcher.h>
 #endif
 
