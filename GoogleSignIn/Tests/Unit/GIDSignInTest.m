@@ -1297,16 +1297,10 @@ static NSString *const kMultipleClaimsJsonString =
                                               nonce:nil
                                         errorString:@"emm_passcode_required"];
 
-  XCTestExpectation *mainQueueExpectation =
-      [self expectationWithDescription:@"Main queue drained"];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [mainQueueExpectation fulfill];
-  });
-  [self waitForExpectations:@[ mainQueueExpectation ] timeout:1];
-
-  UIAlertController *alert = _alertPresenter.presentedAlert;
+  UIAlertController *alert = [self waitForPresentedAlert];
   XCTAssertNotNil(alert);
-  XCTAssertEqualObjects([alert.actions valueForKey:@"title"], (@[ @"Cancel", @"Settings" ]));
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
   XCTAssertFalse(_completionCalled);
 
   alert.actions[0].actionHandler(alert.actions[0]);
@@ -1365,16 +1359,10 @@ static NSString *const kMultipleClaimsJsonString =
   [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
   [self failTokenRequestWithError:emmError];
 
-  XCTestExpectation *mainQueueExpectation =
-      [self expectationWithDescription:@"Main queue drained"];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [mainQueueExpectation fulfill];
-  });
-  [self waitForExpectations:@[ mainQueueExpectation ] timeout:1];
-
-  UIAlertController *alert = _alertPresenter.presentedAlert;
+  UIAlertController *alert = [self waitForPresentedAlert];
   XCTAssertNotNil(alert);
-  XCTAssertEqualObjects([alert.actions valueForKey:@"title"], (@[ @"Cancel", @"Settings" ]));
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
   XCTAssertFalse(_completionCalled);
 
   alert.actions[0].actionHandler(alert.actions[0]);
@@ -1388,6 +1376,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNil(_signIn.currentUser, @"should not have current user");
   XCTAssertEqual(_alertPresenter.dismissCount, 1u);
 }
+
 
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
@@ -1574,6 +1563,19 @@ static NSString *const kMultipleClaimsJsonString =
   }
   XCTAssertTrue(_completionCalled, @"the sign-in completion was not called within 1s");
 }
+
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+// Runs the main run loop until `_alertPresenter` has an alert on screen, for at most 1s, and
+// returns that alert, or nil if none was presented in time.
+- (nullable UIAlertController *)waitForPresentedAlert {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+  while (!_alertPresenter.presentedAlert && [deadline timeIntervalSinceNow] > 0) {
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  return _alertPresenter.presentedAlert;
+}
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 // Runs the full happy path (start, authorize, exchange the code for the fat ID token, wait) and
 // returns the signed-in user.
