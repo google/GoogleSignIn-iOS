@@ -37,7 +37,6 @@
 @import AppAuth;
 @import AppAuthTestHelpers;
 @import GTMAppAuth;
-@import OCMock;
 #else
 #import <AppAuth/OIDAuthState.h>
 #import <AppAuth/OIDAuthorizationRequest.h>
@@ -49,7 +48,6 @@
 #import <AppAuth/OIDScopeUtilities.h>
 #import <AppAuth/OIDTokenRequest.h>
 #import <AppAuth/OIDTokenResponse.h>
-#import <OCMock/OCMock.h>
 #endif
 
 // Observer that runs `onChange` and `onChangeWithDictionary` whenever an observed key path changes.
@@ -1195,91 +1193,26 @@ static NSString *const kNewScope = @"newScope";
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
-# pragma mark - Test `addScopes:`
+// Only `GIDSignIn` reports a mismatch now, so getting one shows the public method forwarded to it.
+- (void)testAddScopes_forwardsToSignIn {
+  GIDGoogleUser *user = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
+                                                idTokenExpiresIn:kIDTokenExpiresIn];
 
-- (void)testAddScopes_success {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-  [[signIn expect] addScopes:OCMOCK_ANY
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:OCMOCK_ANY
-#elif TARGET_OS_OSX
-              presentingWindow:OCMOCK_ANY
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:OCMOCK_ANY];
-  
-  GIDGoogleUser *currentUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                       idTokenExpiresIn:kIDTokenExpiresIn];
-  
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  [currentUser addScopes:@[kNewScope]
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Completion is called."];
+  [user addScopes:@[ kNewScope ]
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
       presentingViewController:[[UIViewController alloc] init]
 #elif TARGET_OS_OSX
               presentingWindow:[[NSWindow alloc] init]
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:nil];
-  
-  [signIn verify];
-}
-
-- (void)testAddScopes_failure_addScopesToPreviousUser {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-
-  GIDGoogleUser *currentUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                       idTokenExpiresIn:kIDTokenExpiresIn];
-  
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  GIDGoogleUser *previousUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                        idTokenExpiresIn:kNewIDTokenExpiresIn];
-  
-  XCTestExpectation *expectation =
-      [self expectationWithDescription:@"Completion is called."];
-  
-  [previousUser addScopes:@[kNewScope]
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:[[UIViewController alloc] init]
-#elif TARGET_OS_OSX
-              presentingWindow:[[NSWindow alloc] init]
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:^(GIDSignInResult *signInResult, NSError *error) {
-    [expectation fulfill];
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
     XCTAssertNil(signInResult);
+    XCTAssertEqualObjects(error.domain, kGIDSignInErrorDomain);
     XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
-  }];
-  
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-}
-
-- (void)testAddScopes_failure_addScopesToPreviousUser_currentUserIsNull {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-
-  GIDGoogleUser *currentUser = nil;
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  GIDGoogleUser *previousUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                        idTokenExpiresIn:kNewIDTokenExpiresIn];
-  
-  XCTestExpectation *expectation =
-      [self expectationWithDescription:@"Completion is called."];
-  
-  [previousUser addScopes:@[kNewScope]
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:[[UIViewController alloc] init]
-#elif TARGET_OS_OSX
-              presentingWindow:[[NSWindow alloc] init]
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:^(GIDSignInResult *signInResult, NSError *error) {
     [expectation fulfill];
-    XCTAssertNil(signInResult);
-    XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
   }];
-  
-  [self waitForExpectationsWithTimeout:1 handler:nil];
+  [self waitForExpectations:@[ expectation ] timeout:1];
 }
 
 #pragma mark - Helpers

@@ -316,19 +316,8 @@ static NSString *_Nullable GIDHostedDomainFromIDTokenString(NSString *_Nullable 
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
                   completion:(nullable void (^)(GIDSignInResult *_Nullable signInResult,
                                                 NSError *_Nullable error))completion {
-  if (self != GIDSignIn.sharedInstance.currentUser) {
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeMismatchWithCurrentUser
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
-    return;
-  }
-  
   [GIDSignIn.sharedInstance addScopes:scopes
+                              forUser:self
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
              presentingViewController:presentingViewController
 #elif TARGET_OS_OSX

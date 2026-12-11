@@ -138,35 +138,42 @@ API_AVAILABLE(ios(14));
 
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
 
-/// Starts an interactive consent flow on iOS to add scopes to the current user's grants.
+/// Starts an interactive consent flow on iOS to add scopes to `user`'s grants, if `user` is the
+/// `currentUser`. Otherwise no flow starts, and `completion` gets a
+/// `kGIDSignInErrorCodeMismatchWithCurrentUser` error.
 ///
-/// The completion will be called at the end of this process.  If successful, a `GIDSignInResult`
-/// instance will be returned reflecting the new scopes and saved sign-in state will be updated.
+/// If `user` already has all of `scopes`, no flow starts and `completion` gets a
+/// `kGIDSignInErrorCodeScopesAlreadyGranted` error. On success, `completion` gets a
+/// `GIDSignInResult` reflecting the new scopes, and the saved sign-in state is updated.
 ///
 /// @param scopes The scopes to ask the user to consent to.
-/// @param presentingViewController The view controller used to present `SFSafariViewController` on
-///     iOS 9 and 10 and to supply `presentationContextProvider` for `ASWebAuthenticationSession` on
-///     iOS 13+.
-/// @param completion The block that is called on completion.  This block will be called asynchronously
-///     on the main queue.
+/// @param user The user whose grants the scopes are added to.
+/// @param presentingViewController The view controller that presents the consent flow.
+/// @param completion The block that is called on completion. This block will be called
+///     asynchronously on the main queue.
 - (void)addScopes:(NSArray<NSString *> *)scopes
+                     forUser:(GIDGoogleUser *)user
     presentingViewController:(UIViewController *)presentingViewController
                   completion:(nullable GIDSignInCompletion)completion
     NS_EXTENSION_UNAVAILABLE("The add scopes flow is not supported in App Extensions.");
 
 #elif TARGET_OS_OSX
 
-/// Starts an interactive consent flow on macOS to add scopes to the current user's grants.
+/// Starts an interactive consent flow on macOS to add scopes to `user`'s grants, if `user` is the
+/// `currentUser`. Otherwise no flow starts, and `completion` gets a
+/// `kGIDSignInErrorCodeMismatchWithCurrentUser` error.
 ///
-/// The completion will be called at the end of this process.  If successful, a `GIDSignInResult`
-/// instance will be returned reflecting the new scopes and saved sign-in state will be updated.
+/// If `user` already has all of `scopes`, no flow starts and `completion` gets a
+/// `kGIDSignInErrorCodeScopesAlreadyGranted` error. On success, `completion` gets a
+/// `GIDSignInResult` reflecting the new scopes, and the saved sign-in state is updated.
 ///
-/// @param scopes An array of scopes to ask the user to consent to.
-/// @param presentingWindow The window used to supply `presentationContextProvider` for
-///     `ASWebAuthenticationSession`.
-/// @param completion The block that is called on completion.  This block will be called asynchronously
-///     on the main queue.
+/// @param scopes The scopes to ask the user to consent to.
+/// @param user The user whose grants the scopes are added to.
+/// @param presentingWindow The window that presents the consent flow.
+/// @param completion The block that is called on completion. This block will be called
+///     asynchronously on the main queue.
 - (void)addScopes:(NSArray<NSString *> *)scopes
+             forUser:(GIDGoogleUser *)user
     presentingWindow:(NSWindow *)presentingWindow
           completion:(nullable GIDSignInCompletion)completion;
 
