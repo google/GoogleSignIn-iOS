@@ -489,9 +489,10 @@ static NSString *const kMultipleClaimsJsonString =
 }
 
 - (void)testOAuthLogin_RestoredSignInOldAccessToken {
-  [self storeSessionWithAuthState:[self authStateWithIDToken:nil
-                                                 accessToken:kAccessToken
-                                                   expiresIn:@(300)]];
+  GTMAuthSession *initialSession =
+      [self storeSessionWithAuthState:[self authStateWithIDToken:nil
+                                                     accessToken:kAccessToken
+                                                       expiresIn:@(300)]];
 
   XCTestExpectation *expectation = [self expectationWithDescription:@"Restored sign-in completes"];
   __block GIDGoogleUser *restoredUser;
@@ -515,6 +516,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNotNil(_signIn.currentUser);
   XCTAssertEqual(_signIn.currentUser, restoredUser);
   XCTAssertEqualObjects(restoredUser.accessToken.tokenString, kRefreshedAccessToken);
+  XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
   XCTAssertEqualObjects(_authSessionStore.savedAuthSession.authState.lastTokenResponse.accessToken,
                         kRefreshedAccessToken);
 }
@@ -1507,6 +1509,13 @@ static NSString *const kMultipleClaimsJsonString =
       isKindOfClass:[OIDExternalUserAgentIOS class]]);
   XCTAssertEqual(
       ((OIDExternalUserAgentIOS *)_authorizationService.lastAuthorizationExternalUserAgent)
+          .presentingViewController,
+      _presentingViewController);
+#elif TARGET_OS_MACCATALYST
+  XCTAssertTrue([_authorizationService.lastAuthorizationExternalUserAgent
+      isKindOfClass:[OIDExternalUserAgentCatalyst class]]);
+  XCTAssertEqual(
+      ((OIDExternalUserAgentCatalyst *)_authorizationService.lastAuthorizationExternalUserAgent)
           .presentingViewController,
       _presentingViewController);
 #elif TARGET_OS_OSX
