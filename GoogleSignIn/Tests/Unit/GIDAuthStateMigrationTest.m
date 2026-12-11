@@ -14,21 +14,20 @@
 
 #import <XCTest/XCTest.h>
 
+#import "GoogleSignIn/Sources/GIDAuthStateMigration/Fake/GIDFakeLegacyKeychain.h"
 #import "GoogleSignIn/Sources/GIDAuthStateMigration/GIDAuthStateMigration.h"
 #import "GoogleSignIn/Sources/GIDBundle/Fake/GIDFakeBundle.h"
-#import "GoogleSignIn/Sources/GIDSignInCallbackSchemes.h"
 #if TARGET_OS_OSX
 #import "GoogleSignIn/Tests/Unit/OIDAuthState+Testing.h"
 #endif // TARGET_OS_OSX
 
 @import GTMAppAuth;
+@import GTMAppAuthTestHelpers;
 
 #ifdef SWIFT_PACKAGE
 @import AppAuth;
-@import OCMock;
 #else
 #import <AppAuth/AppAuth.h>
-#import <OCMock/OCMock.h>
 #endif
 
 static NSString *const kTokenURL = @"https://host.com/example/token/url";
@@ -37,8 +36,6 @@ static NSString *const kKeychainName = @"keychain_name";
 static NSString *const kBundleID = @"com.google.GoogleSignInInternalSample.dev";
 static NSString *const kClientID =
     @"223520599684-kg64hfn0h950oureqacja2fltg00msv3.apps.googleusercontent.com";
-static NSString *const kDotReversedClientID =
-    @"com.googleusercontent.apps.223520599684-kg64hfn0h950oureqacja2fltg00msv3";
 static NSString *const kSavedFingerprint = @"com.google.GoogleSignInInternalSample.dev-"
     "223520599684-kg64hfn0h950oureqacja2fltg00msv3.apps.googleusercontent.com-email profile";
 static NSString *const kSavedFingerprint_HostedDomain =
@@ -48,8 +45,6 @@ static NSString *const kSavedFingerprint_HostedDomain =
 static NSString *const kGTMOAuth2PersistenceString = @"param1=value1&param2=value2";
 static NSString *const kAdditionalTokenRequestParametersPostfix = @"~~atrp";
 static NSString *const kAdditionalTokenRequestParameters = @"param3=value3&param4=value4";
-static NSString *const kFinalPersistenceString =
-    @"param1=value1&param2=value2&param3=value3&param4=value4";
 static NSString *const kRedirectURI =
     @"com.googleusercontent.apps.223520599684-kg64hfn0h950oureqacja2fltg00msv3:/callback/path";
 
@@ -62,8 +57,6 @@ static NSString *const kUserDefaultsSuiteName = @"GIDAuthStateMigrationTestSuite
 NS_ASSUME_NONNULL_BEGIN
 
 @interface GIDAuthStateMigration ()
-
-+ (nullable NSString *)passwordForService:(NSString *)service;
 
 /// Returns a `GTMAuthSession` given the provided token URL.
 ///
@@ -80,14 +73,14 @@ NS_ASSUME_NONNULL_BEGIN
 @implementation GIDAuthStateMigrationTest {
   // Suite-scoped user defaults injected into the migration under test.
   NSUserDefaults *_userDefaults;
-  id _mockGTMAppAuthFetcherAuthorization;
-  id _mockGIDAuthStateMigration;
-  id _mockGTMKeychainStore;
-  id _mockKeychainHelper;
+  // Stands in for the pre-5.0 keychain items.
+  GIDFakeLegacyKeychain *_legacyKeychain;
+  // In-memory keychain backing `_keychainStore`.
+  GTMKeychainHelperFake *_keychainHelper;
+  // The store the migration writes the migrated session to.
+  GTMKeychainStore *_keychainStore;
   // The bundle injected into the migration under test.
   GIDFakeBundle *_bundle;
-  id _mockGIDSignInCallbackSchemes;
-  id _mockGTMOAuth2Compatibility;
 #if TARGET_OS_OSX
   id _realLegacyGTMKeychainStore;
 #endif // TARGET_OS_OSX
@@ -99,12 +92,10 @@ NS_ASSUME_NONNULL_BEGIN
   _userDefaults = [[NSUserDefaults alloc] initWithSuiteName:kUserDefaultsSuiteName];
   [_userDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
   _bundle = [[GIDFakeBundle alloc] initWithBundleIdentifier:kBundleID infoDictionary:@{}];
-  _mockGTMAppAuthFetcherAuthorization = OCMStrictClassMock([GTMAuthSession class]);
-  _mockGIDAuthStateMigration = OCMStrictClassMock([GIDAuthStateMigration class]);
-  _mockGTMKeychainStore = OCMStrictClassMock([GTMKeychainStore class]);
-  _mockKeychainHelper = OCMProtocolMock(@protocol(GTMKeychainHelper));
-  _mockGIDSignInCallbackSchemes = OCMStrictClassMock([GIDSignInCallbackSchemes class]);
-  _mockGTMOAuth2Compatibility = OCMStrictClassMock([GTMOAuth2Compatibility class]);
+  _legacyKeychain = [[GIDFakeLegacyKeychain alloc] init];
+  _keychainHelper = [[GTMKeychainHelperFake alloc] initWithKeychainAttributes:[NSSet set]];
+  _keychainStore = [[GTMKeychainStore alloc] initWithItemName:kKeychainName
+                                               keychainHelper:_keychainHelper];
 #if TARGET_OS_OSX
   GTMKeychainAttribute *fileBasedKeychain = [GTMKeychainAttribute useFileBasedKeychain];
   NSSet *attributes = [NSSet setWithArray:@[fileBasedKeychain]];
@@ -115,18 +106,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)tearDown {
   [_userDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
-  [_mockGTMAppAuthFetcherAuthorization verify];
-  [_mockGTMAppAuthFetcherAuthorization stopMocking];
-  [_mockGIDAuthStateMigration verify];
-  [_mockGIDAuthStateMigration stopMocking];
-  [_mockGTMKeychainStore verify];
-  [_mockGTMKeychainStore stopMocking];
-  [_mockKeychainHelper verify];
-  [_mockKeychainHelper stopMocking];
-  [_mockGIDSignInCallbackSchemes verify];
-  [_mockGIDSignInCallbackSchemes stopMocking];
-  [_mockGTMOAuth2Compatibility verify];
-  [_mockGTMOAuth2Compatibility stopMocking];
 #if TARGET_OS_OSX
   [_realLegacyGTMKeychainStore removeAuthSessionWithError:nil];
 #endif // TARGET_OS_OSX
@@ -138,9 +117,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_OSX
 - (void)testMigrateIfNeeded_NoPreviousMigration_DataProtectedMigration {
-  [[_mockGTMKeychainStore expect] saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef];
-  [[[_mockGTMKeychainStore expect] andReturn:kKeychainName] itemName];
-
   // set the auth session that will be migrated
   OIDAuthState *authState = [OIDAuthState testInstance];
   GTMAuthSession *authSession = [[GTMAuthSession alloc] initWithAuthState:authState];
@@ -149,104 +125,128 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertNil(err);
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
+  XCTAssertNotNil([_keychainStore retrieveAuthSessionWithError:NULL]);
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
   // verify that the auth session was removed during migration
   XCTAssertNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 }
 
 - (void)testMigrateIfNeeded_KeychainFailure_DataProtectedMigration {
-  NSError *keychainSaveError = [NSError new];
-  OCMStub([_mockGTMKeychainStore saveAuthSession:OCMOCK_ANY error:[OCMArg setTo:keychainSaveError]]);
-
-  [[[_mockGTMKeychainStore expect] andReturn:kKeychainName] itemName];
   OIDAuthState *authState = [OIDAuthState testInstance];
   GTMAuthSession *authSession = [[GTMAuthSession alloc] initWithAuthState:authState];
   NSError *err;
   [_realLegacyGTMKeychainStore saveAuthSession:authSession error:&err];
   XCTAssertNil(err);
+  NSError *keychainSaveError = [NSError errorWithDomain:@"com.google.GIDAuthStateMigrationTest"
+                                                   code:1
+                                               userInfo:nil];
+  _keychainHelper.setPasswordError = keychainSaveError;
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
   XCTAssertNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 }
 
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 - (void)testMigrateIfNeeded_NoPreviousMigration_GTMAppAuthMigration {
-  [[_mockGTMKeychainStore expect] saveAuthSession:OCMOCK_ANY error:OCMArg.anyObjectRef];
-
-  [self setUpCommonExtractAuthorizationMocksWithFingerPrint:kSavedFingerprint];
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint];
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
+  [self assertMigratedAuthSession:[_keychainStore retrieveAuthSessionWithError:NULL]];
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 }
 
 - (void)testMigrateIfNeeded_KeychainFailure_GTMAppAuthMigration {
-  NSError *keychainSaveError = [NSError new];
-  OCMStub([_mockGTMKeychainStore saveAuthSession:OCMOCK_ANY error:[OCMArg setTo:keychainSaveError]]);
-
-  [self setUpCommonExtractAuthorizationMocksWithFingerPrint:kSavedFingerprint];
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint];
+  NSError *keychainSaveError = [NSError errorWithDomain:@"com.google.GIDAuthStateMigrationTest"
+                                                   code:1
+                                               userInfo:nil];
+  _keychainHelper.setPasswordError = keychainSaveError;
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 }
 
 - (void)testExtractAuthorization {
-  [self setUpCommonExtractAuthorizationMocksWithFingerPrint:kSavedFingerprint];
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint];
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   GTMAuthSession *authorization =
       [migration extractAuthSessionWithTokenURL:[NSURL URLWithString:kTokenURL]
                                    callbackPath:kCallbackPath];
 
-  XCTAssertNotNil(authorization);
+  [self assertMigratedAuthSession:authorization];
 }
 
 - (void)testExtractAuthorization_HostedDomain {
-  [self setUpCommonExtractAuthorizationMocksWithFingerPrint:kSavedFingerprint_HostedDomain];
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint_HostedDomain];
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   GTMAuthSession *authorization =
       [migration extractAuthSessionWithTokenURL:[NSURL URLWithString:kTokenURL]
                                    callbackPath:kCallbackPath];
 
-  XCTAssertNotNil(authorization);
+  [self assertMigratedAuthSession:authorization];
+}
+
+- (void)testExtractAuthorization_NoFingerprint {
+  GIDAuthStateMigration *migration =
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
+                                              userDefaults:_userDefaults
+                                                    bundle:_bundle];
+  GTMAuthSession *authorization =
+      [migration extractAuthSessionWithTokenURL:[NSURL URLWithString:kTokenURL]
+                                   callbackPath:kCallbackPath];
+
+  XCTAssertNil(authorization);
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
 }
 #endif // TARGET_OS_OSX
 
 - (void)testMigrateIfNeeded_HasPreviousMigration {
+  [self seedLegacyAuthState];
 #if TARGET_OS_OSX
   [_userDefaults setBool:YES forKey:kDataProtectedMigrationCheckPerformedKey];
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
@@ -254,37 +254,43 @@ NS_ASSUME_NONNULL_BEGIN
 #endif // TARGET_OS_OSX
 
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
 #if TARGET_OS_OSX
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
+  XCTAssertNotNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 #endif // TARGET_OS_OSX
 }
 
 - (void)testMigrateIfNeeded_isFreshInstall {
+  [self seedLegacyAuthState];
+
   GIDAuthStateMigration *migration =
-      [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+      [[GIDAuthStateMigration alloc] initWithKeychainStore:_keychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
                             callbackPath:kCallbackPath
                           isFreshInstall:YES];
 
+  XCTAssertNil([_keychainStore retrieveAuthSessionWithError:NULL]);
 #if TARGET_OS_OSX
   XCTAssertTrue([_userDefaults boolForKey:kDataProtectedMigrationCheckPerformedKey]);
+  XCTAssertNotNil([_realLegacyGTMKeychainStore retrieveAuthSessionWithError:nil]);
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 #endif // TARGET_OS_OSX
 }
-
-
 
 #pragma mark - Helpers
 
@@ -293,18 +299,52 @@ NS_ASSUME_NONNULL_BEGIN
   return [NSString stringWithFormat:@"%@%@", fingerprint, kAdditionalTokenRequestParametersPostfix];
 }
 
-- (void)setUpCommonExtractAuthorizationMocksWithFingerPrint:(NSString *)fingerprint {
-  [[[_mockGIDAuthStateMigration expect] andReturn:fingerprint]
-      passwordForService:kFingerprintService];
-  (void)[[[_mockKeychainHelper expect] andReturn:kGTMOAuth2PersistenceString]
-      passwordForService:fingerprint error:OCMArg.anyObjectRef];
-  [[[_mockGTMKeychainStore expect] andReturn:_mockKeychainHelper] keychainHelper];
-  [[[_mockGIDSignInCallbackSchemes expect] andReturn:_mockGIDSignInCallbackSchemes] alloc];
-  (void)[[[_mockGIDSignInCallbackSchemes expect] andReturn:_mockGIDSignInCallbackSchemes]
-      initWithClientIdentifier:kClientID bundle:OCMOCK_ANY];
-  [[[_mockGIDSignInCallbackSchemes expect] andReturn:kDotReversedClientID] clientIdentifierScheme];
-  [[[_mockGIDAuthStateMigration expect] andReturn:kAdditionalTokenRequestParameters]
-      passwordForService:[self additionalTokenRequestParametersKeyFromFingerprint:fingerprint]];
+// Asserts that `authSession` carries the client ID and redirect URI derived from the saved
+// fingerprint, and the parameters from both the GTMOAuth2 persistence string and the additional
+// token request parameters in the legacy keychain.
+- (void)assertMigratedAuthSession:(nullable GTMAuthSession *)authSession {
+  XCTAssertNotNil(authSession);
+  OIDTokenRequest *request = authSession.authState.lastTokenResponse.request;
+  XCTAssertEqualObjects(request.clientID, kClientID);
+  XCTAssertEqualObjects(request.redirectURL.absoluteString, kRedirectURI);
+  NSDictionary<NSString *, NSString *> *expectedParameters = @{
+    @"param1" : @"value1",
+    @"param2" : @"value2",
+    @"param3" : @"value3",
+    @"param4" : @"value4",
+  };
+  for (NSString *name in expectedParameters) {
+    XCTAssertEqualObjects(request.additionalParameters[name],
+                          expectedParameters[name],
+                          @"%@",
+                          name);
+  }
+}
+
+// Seeds the legacy auth state that a migration on the current platform would move into
+// `_keychainStore`: a session in the file-based keychain on macOS, pre-5.0 keychain items on iOS.
+- (void)seedLegacyAuthState {
+#if TARGET_OS_OSX
+  GTMAuthSession *authSession =
+      [[GTMAuthSession alloc] initWithAuthState:[OIDAuthState testInstance]];
+  NSError *error;
+  [_realLegacyGTMKeychainStore saveAuthSession:authSession error:&error];
+  XCTAssertNil(error);
+#elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  [self seedLegacyAuthStateWithFingerprint:kSavedFingerprint];
+#endif // TARGET_OS_OSX
+}
+
+// Seeds the legacy keychain items that a pre-5.0 authorization with `fingerprint` would have
+// stored.
+- (void)seedLegacyAuthStateWithFingerprint:(NSString *)fingerprint {
+  [_legacyKeychain setPassword:fingerprint forService:kFingerprintService];
+  XCTAssertTrue([_keychainHelper setPassword:kGTMOAuth2PersistenceString
+                                  forService:fingerprint
+                                       error:NULL]);
+  [_legacyKeychain
+      setPassword:kAdditionalTokenRequestParameters
+       forService:[self additionalTokenRequestParametersKeyFromFingerprint:fingerprint]];
 }
 
 @end

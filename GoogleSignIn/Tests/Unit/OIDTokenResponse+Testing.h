@@ -69,6 +69,17 @@ extern NSString * const kFatPictureURL;
                        refreshExpiresIn:(NSNumber *)refreshExpiresIn
                            tokenRequest:(OIDTokenRequest *)tokenRequest;
 
+/// Returns a token response that grants `scope`, a space-separated scope string. A nil `scope`
+/// grants `OIDAuthorizationRequestTestingScope2`, as the shorter variants do. The other arguments
+/// behave as in the variants above.
++ (instancetype)testInstanceWithIDToken:(NSString *)idToken
+                            accessToken:(NSString *)accessToken
+                              expiresIn:(NSNumber *)expiresIn
+                           refreshToken:(NSString *)refreshToken
+                       refreshExpiresIn:(NSNumber *)refreshExpiresIn
+                                  scope:(NSString *)scope
+                           tokenRequest:(OIDTokenRequest *)tokenRequest;
+
 + (NSString *)idToken;
 
 + (NSString *)fatIDToken;
