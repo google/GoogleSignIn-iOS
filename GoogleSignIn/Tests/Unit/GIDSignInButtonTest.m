@@ -50,6 +50,8 @@ static NSString * const kAppBundleId = @"FakeBundleID";
 - (void)testRefreshImage {
   GIDSignInButton *button = [[GIDSignInButton alloc] init];
   [button.layer displayIfNeeded];
+  [button updateConstraintsIfNeeded];
+  XCTAssertFalse(button.needsUpdateConstraints);
 
   button.style = kGIDSignInButtonStyleWide;
   XCTAssertTrue(button.layer.needsDisplay);
@@ -57,9 +59,13 @@ static NSString * const kAppBundleId = @"FakeBundleID";
   XCTAssertEqualObjects(button.accessibilityLabel, [GIDSignInStrings signInWithGoogleString]);
 
   [button.layer displayIfNeeded];
-
   button.colorScheme = kGIDSignInButtonColorSchemeDark;
   XCTAssertTrue(button.layer.needsDisplay);
+  XCTAssertEqual(button.colorScheme, kGIDSignInButtonColorSchemeDark);
+
+  [button.layer displayIfNeeded];
+  button.colorScheme = kGIDSignInButtonColorSchemeDark;
+  XCTAssertFalse(button.layer.needsDisplay);
 }
 
 - (void)testNSCoding {
@@ -105,6 +111,9 @@ static NSString * const kAppBundleId = @"FakeBundleID";
 
 - (void)testSetEnabled {
   GIDSignInButton *button = [[GIDSignInButton alloc] init];
+  UIImageView *icon = [self iconOfButton:button];
+  UIImage *enabledIcon = icon.image;
+  XCTAssertNotNil(enabledIcon);
   // Checks default value for |button.enabled|
   XCTAssertTrue(button.enabled, @"Button should be default enabled");
   // Checks that button redraw when enabled set YES.
@@ -112,6 +121,7 @@ static NSString * const kAppBundleId = @"FakeBundleID";
   button.enabled = NO;
   XCTAssertTrue(button.layer.needsDisplay);
   XCTAssertFalse(button.enabled);
+  XCTAssertNotEqual(icon.image, enabledIcon, @"disabling should load the dimmed icon");
   // Checks nothing happen if setting same value.
   [button.layer displayIfNeeded];
   button.enabled = NO;
@@ -209,6 +219,18 @@ static NSString * const kAppBundleId = @"FakeBundleID";
   [button updateConstraints];
   XCTAssertEqual([button.constraints count], 2u);
   XCTAssertTrue([button.constraints containsObject:heightConstraint]);
+}
+
+#pragma mark - Helpers
+
+// Returns the icon image view that `GIDSignInButton` adds as a subview, or nil if there is none.
+- (nullable UIImageView *)iconOfButton:(GIDSignInButton *)button {
+  for (UIView *subview in button.subviews) {
+    if ([subview isKindOfClass:[UIImageView class]]) {
+      return (UIImageView *)subview;
+    }
+  }
+  return nil;
 }
 
 @end
