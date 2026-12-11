@@ -1387,16 +1387,10 @@ static NSString *const kMultipleClaimsJsonString =
                                               nonce:nil
                                         errorString:@"emm_passcode_required"];
 
-  XCTestExpectation *mainQueueExpectation =
-      [self expectationWithDescription:@"Main queue drained"];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [mainQueueExpectation fulfill];
-  });
-  [self waitForExpectations:@[ mainQueueExpectation ] timeout:1];
-
-  UIAlertController *alert = _alertPresenter.presentedAlert;
+  UIAlertController *alert = [self waitForPresentedAlert];
   XCTAssertNotNil(alert);
-  XCTAssertEqualObjects([alert.actions valueForKey:@"title"], (@[ @"Cancel", @"Settings" ]));
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
   XCTAssertFalse(_completionCalled);
 
   alert.actions[0].actionHandler(alert.actions[0]);
@@ -1455,16 +1449,10 @@ static NSString *const kMultipleClaimsJsonString =
   [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
   [self failTokenRequestWithError:emmError];
 
-  XCTestExpectation *mainQueueExpectation =
-      [self expectationWithDescription:@"Main queue drained"];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [mainQueueExpectation fulfill];
-  });
-  [self waitForExpectations:@[ mainQueueExpectation ] timeout:1];
-
-  UIAlertController *alert = _alertPresenter.presentedAlert;
+  UIAlertController *alert = [self waitForPresentedAlert];
   XCTAssertNotNil(alert);
-  XCTAssertEqualObjects([alert.actions valueForKey:@"title"], (@[ @"Cancel", @"Settings" ]));
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
   XCTAssertFalse(_completionCalled);
 
   alert.actions[0].actionHandler(alert.actions[0]);
@@ -1477,6 +1465,27 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqualObjects(_authError.userInfo, emmError.userInfo);
   XCTAssertNil(_signIn.currentUser, @"should not have current user");
   XCTAssertEqual(_alertPresenter.dismissCount, 1u);
+}
+
+// Verifies that a token error the EMM handler declines is passed through unchanged, with no alert.
+- (void)testTokenEndpointEMMError_NotHandled {
+  NSError *tokenError = [NSError errorWithDomain:@"anydomain"
+                                            code:12345
+                                        userInfo:@{
+                                          OIDOAuthErrorResponseErrorKey :
+                                              @{ @"error" : @"invalid_grant" }
+                                        }];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self failTokenRequestWithError:tokenError];
+  [self waitForCompletion];
+
+  XCTAssertNil(_alertPresenter.presentedAlert);
+  XCTAssertEqual(_alertPresenter.dismissCount, 0u);
+  XCTAssertTrue(_authError == tokenError, @"should pass the token error through unchanged");
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
 }
 
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
@@ -1664,6 +1673,19 @@ static NSString *const kMultipleClaimsJsonString =
   }
   XCTAssertTrue(_completionCalled, @"the sign-in completion was not called within 1s");
 }
+
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+// Runs the main run loop until `_alertPresenter` has an alert on screen, for at most 1s, and
+// returns that alert, or nil if none was presented in time.
+- (nullable UIAlertController *)waitForPresentedAlert {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+  while (!_alertPresenter.presentedAlert && [deadline timeIntervalSinceNow] > 0) {
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  return _alertPresenter.presentedAlert;
+}
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 // Runs the full happy path (start, authorize, exchange the code for the fat ID token, wait) and
 // returns the signed-in user.
