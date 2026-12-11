@@ -87,12 +87,30 @@ NSString * const kFatPictureURL = @"fake_user_picture_url";
                            refreshToken:(NSString *)refreshToken
                        refreshExpiresIn:(NSNumber *)refreshExpiresIn
                            tokenRequest:(OIDTokenRequest *)tokenRequest {
+  return [OIDTokenResponse testInstanceWithIDToken:idToken
+                                       accessToken:accessToken
+                                         expiresIn:expiresIn
+                                      refreshToken:refreshToken
+                                  refreshExpiresIn:refreshExpiresIn
+                                             scope:nil
+                                      tokenRequest:tokenRequest];
+}
+
++ (instancetype)testInstanceWithIDToken:(NSString *)idToken
+                            accessToken:(NSString *)accessToken
+                              expiresIn:(NSNumber *)expiresIn
+                           refreshToken:(NSString *)refreshToken
+                       refreshExpiresIn:(NSNumber *)refreshExpiresIn
+                                  scope:(NSString *)scope
+                           tokenRequest:(OIDTokenRequest *)tokenRequest {
+  NSString *grantedScope =
+      scope ?: [OIDScopeUtilities scopesWithArray:@[ OIDAuthorizationRequestTestingScope2 ]];
   NSMutableDictionary<NSString *, NSObject<NSCopying> *> *parameters = [[NSMutableDictionary alloc] initWithDictionary:@{
     @"access_token" : accessToken ?: kAccessToken,
     @"expires_in" : expiresIn ?: @(kAccessTokenExpiresIn),
     @"token_type" : @"example_token_type",
     @"refresh_token" : refreshToken ?: kRefreshToken,
-    @"scope" : [OIDScopeUtilities scopesWithArray:@[ OIDAuthorizationRequestTestingScope2 ]],
+    @"scope" : grantedScope,
     @"server_code" : kServerAuthCode,
   }];
   if (idToken) {
