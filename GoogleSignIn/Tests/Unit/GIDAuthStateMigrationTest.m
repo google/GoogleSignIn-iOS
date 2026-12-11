@@ -17,7 +17,6 @@
 #import "GoogleSignIn/Sources/GIDAuthStateMigration/Fake/GIDFakeLegacyKeychain.h"
 #import "GoogleSignIn/Sources/GIDAuthStateMigration/GIDAuthStateMigration.h"
 #import "GoogleSignIn/Sources/GIDBundle/Fake/GIDFakeBundle.h"
-#import "GoogleSignIn/Sources/GIDSignInCallbackSchemes.h"
 #if TARGET_OS_OSX
 #import "GoogleSignIn/Tests/Unit/OIDAuthState+Testing.h"
 #endif // TARGET_OS_OSX
@@ -37,8 +36,6 @@ static NSString *const kKeychainName = @"keychain_name";
 static NSString *const kBundleID = @"com.google.GoogleSignInInternalSample.dev";
 static NSString *const kClientID =
     @"223520599684-kg64hfn0h950oureqacja2fltg00msv3.apps.googleusercontent.com";
-static NSString *const kDotReversedClientID =
-    @"com.googleusercontent.apps.223520599684-kg64hfn0h950oureqacja2fltg00msv3";
 static NSString *const kSavedFingerprint = @"com.google.GoogleSignInInternalSample.dev-"
     "223520599684-kg64hfn0h950oureqacja2fltg00msv3.apps.googleusercontent.com-email profile";
 static NSString *const kSavedFingerprint_HostedDomain =
@@ -48,8 +45,6 @@ static NSString *const kSavedFingerprint_HostedDomain =
 static NSString *const kGTMOAuth2PersistenceString = @"param1=value1&param2=value2";
 static NSString *const kAdditionalTokenRequestParametersPostfix = @"~~atrp";
 static NSString *const kAdditionalTokenRequestParameters = @"param3=value3&param4=value4";
-static NSString *const kFinalPersistenceString =
-    @"param1=value1&param2=value2&param3=value3&param4=value4";
 static NSString *const kRedirectURI =
     @"com.googleusercontent.apps.223520599684-kg64hfn0h950oureqacja2fltg00msv3:/callback/path";
 
@@ -80,7 +75,7 @@ NS_ASSUME_NONNULL_BEGIN
   NSUserDefaults *_userDefaults;
   // Stands in for the pre-5.0 keychain items.
   GIDFakeLegacyKeychain *_legacyKeychain;
-  // In-memory keychain backing |_keychainStore|.
+  // In-memory keychain backing `_keychainStore`.
   GTMKeychainHelperFake *_keychainHelper;
   // The store the migration writes the migrated session to.
   GTMKeychainStore *_keychainStore;
@@ -181,7 +176,7 @@ NS_ASSUME_NONNULL_BEGIN
                             callbackPath:kCallbackPath
                           isFreshInstall:NO];
 
-  XCTAssertNotNil([_keychainStore retrieveAuthSessionWithError:NULL]);
+  [self assertMigratedAuthSession:[_keychainStore retrieveAuthSessionWithError:NULL]];
   XCTAssertTrue([_userDefaults boolForKey:kGTMAppAuthMigrationCheckPerformedKey]);
 }
 
@@ -297,8 +292,6 @@ NS_ASSUME_NONNULL_BEGIN
 #endif // TARGET_OS_OSX
 }
 
-
-
 #pragma mark - Helpers
 
 // Generate the service name for the stored additional token request parameters string.
@@ -307,17 +300,29 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 // Asserts that `authSession` carries the client ID and redirect URI derived from the saved
-// fingerprint, and the additional token request parameters from the legacy keychain.
+// fingerprint, and the parameters from both the GTMOAuth2 persistence string and the additional
+// token request parameters in the legacy keychain.
 - (void)assertMigratedAuthSession:(nullable GTMAuthSession *)authSession {
   XCTAssertNotNil(authSession);
   OIDTokenRequest *request = authSession.authState.lastTokenResponse.request;
   XCTAssertEqualObjects(request.clientID, kClientID);
   XCTAssertEqualObjects(request.redirectURL.absoluteString, kRedirectURI);
-  XCTAssertEqualObjects(request.additionalParameters[@"param3"], @"value3");
+  NSDictionary<NSString *, NSString *> *expectedParameters = @{
+    @"param1" : @"value1",
+    @"param2" : @"value2",
+    @"param3" : @"value3",
+    @"param4" : @"value4",
+  };
+  for (NSString *name in expectedParameters) {
+    XCTAssertEqualObjects(request.additionalParameters[name],
+                          expectedParameters[name],
+                          @"%@",
+                          name);
+  }
 }
 
 // Seeds the legacy auth state that a migration on the current platform would move into
-// |_keychainStore|: a session in the file-based keychain on macOS, pre-5.0 keychain items on iOS.
+// `_keychainStore`: a session in the file-based keychain on macOS, pre-5.0 keychain items on iOS.
 - (void)seedLegacyAuthState {
 #if TARGET_OS_OSX
   GTMAuthSession *authSession =
