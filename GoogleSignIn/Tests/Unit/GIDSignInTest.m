@@ -349,7 +349,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqualObjects(_signIn.currentUser.accessToken.tokenString, kAccessToken);
 }
 
-- (void)testRestoredPreviousSignInNoRefresh_hasNoPreviousUser {
+- (void)testRestorePreviousSignInNoRefresh_hasNoPreviousUser {
   XCTAssertFalse([_signIn restorePreviousSignInNoRefresh]);
   XCTAssertNil(_signIn.currentUser);
 }
@@ -452,7 +452,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqual(_authSessionStore.savedAuthSession, savedSession);
 }
 
-- (void)testOAuthLogin_RestoredSignIn {
+- (void)testRestorePreviousSignIn_freshAccessToken_doesNotRefresh {
   [self storeSessionWithAuthState:[self authStateWithIDToken:nil
                                                  accessToken:kAccessToken
                                                    expiresIn:@(3600)]];
@@ -474,7 +474,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqual(_authorizationService.tokenRequestCount, 0u);
 }
 
-- (void)testOAuthLogin_RestoredSignInOldAccessToken {
+- (void)testRestorePreviousSignIn_expiringAccessToken_refreshes {
   GTMAuthSession *initialSession =
       [self storeSessionWithAuthState:[self authStateWithIDToken:nil
                                                      accessToken:kAccessToken
@@ -960,7 +960,7 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertFalse(_completionCalled, @"should not call delegate");
 }
 
-- (void)testNotHandleWrongPath {
+- (void)testHandleURL_returnsNoForWrongPath {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongPathURL]], @"should not handle URL");
   XCTAssertNil(_authorizationService.lastAuthorizationSession.lastResumedURL);
