@@ -37,11 +37,13 @@ extern NSString *const kAuthTime;
 extern NSTimeInterval const kIDTokenExpires;
 extern NSTimeInterval const kIssuedAt;
 
+extern NSString *const kFatEmailKey;
 extern NSString *const kFatNameKey;
 extern NSString *const kFatGivenNameKey;
 extern NSString *const kFatFamilyNameKey;
 extern NSString *const kFatPictureURLKey;
 
+extern NSString * const kFatEmail;
 extern NSString * const kFatName;
 extern NSString * const kFatGivenName;
 extern NSString * const kFatFamilyName;
@@ -65,6 +67,17 @@ extern NSString * const kFatPictureURL;
                               expiresIn:(NSNumber *)expiresIn
                            refreshToken:(NSString *)refreshToken
                        refreshExpiresIn:(NSNumber *)refreshExpiresIn
+                           tokenRequest:(OIDTokenRequest *)tokenRequest;
+
+/// Returns a token response that grants `scope`, a space-separated scope string. A nil `scope`
+/// grants `OIDAuthorizationRequestTestingScope2`, as the shorter variants do. The other arguments
+/// behave as in the variants above.
++ (instancetype)testInstanceWithIDToken:(NSString *)idToken
+                            accessToken:(NSString *)accessToken
+                              expiresIn:(NSNumber *)expiresIn
+                           refreshToken:(NSString *)refreshToken
+                       refreshExpiresIn:(NSNumber *)refreshExpiresIn
+                                  scope:(NSString *)scope
                            tokenRequest:(OIDTokenRequest *)tokenRequest;
 
 + (NSString *)idToken;
