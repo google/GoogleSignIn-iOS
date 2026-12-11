@@ -95,14 +95,31 @@ NS_ASSUME_NONNULL_BEGIN
   [super tearDown];
 }
 
-// Waits until work already dispatched to the main queue (such as the handler presenting
-// its dialog) has run.
-- (void)waitForMainQueue {
-  XCTestExpectation *expectation = [self expectationWithDescription:@"wait for main queue"];
-  dispatch_async(dispatch_get_main_queue(), ^() {
-    [expectation fulfill];
-  });
-  [self waitForExpectationsWithTimeout:1 handler:nil];
+// Runs the main run loop until `condition` returns YES, for at most 1s. Records a test failure
+// naming `description` if it never does.
+- (void)waitUntil:(BOOL (^)(void))condition description:(NSString *)description {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+  while (!condition() && [deadline timeIntervalSinceNow] > 0) {
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  XCTAssertTrue(condition(), @"Timed out waiting for %@.", description);
+}
+
+// Waits until the handler has asked `_alertPresenter` to present a dialog.
+- (void)waitForPresentedAlert {
+  BOOL (^isPresented)(void) = ^BOOL {
+    return self->_alertPresenter.presentedAlert != nil;
+  };
+  [self waitUntil:isPresented description:@"the dialog"];
+}
+
+// Waits until the completion recorded by `spy` has been called.
+- (void)waitForCompletionOfSpy:(GIDEMMCompletionSpy *)spy {
+  BOOL (^isCalled)(void) = ^BOOL {
+    return spy.callCount > 0;
+  };
+  [self waitUntil:isCalled description:@"the completion"];
 }
 
 // Returns the presented UIAlertController, or records a test failure and returns nil.
@@ -145,7 +162,7 @@ NS_ASSUME_NONNULL_BEGIN
   GIDEMMCompletionSpy *spy = [[GIDEMMCompletionSpy alloc] init];
   [_handler handleErrorFromResponse:@{ @"abc" : @123 } completion:spy.completion];
   XCTAssertEqual(spy.callCount, 0);
-  [self waitForMainQueue];
+  [self waitForCompletionOfSpy:spy];
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertFalse(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -164,7 +181,7 @@ NS_ASSUME_NONNULL_BEGIN
     NSDictionary<NSString *, id> *response = @{ @"error" : nonStringValue };
     [_handler handleErrorFromResponse:response completion:spy.completion];
     XCTAssertEqual(spy.callCount, 0);
-    [self waitForMainQueue];
+    [self waitForCompletionOfSpy:spy];
     XCTAssertEqual(spy.callCount, 1);
     XCTAssertFalse(spy.handled);
     XCTAssertNil(_alertPresenter.presentedAlert);
@@ -179,7 +196,7 @@ NS_ASSUME_NONNULL_BEGIN
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"invalid_token" };
   [_handler handleErrorFromResponse:response completion:spy.completion];
   XCTAssertEqual(spy.callCount, 0);
-  [self waitForMainQueue];
+  [self waitForCompletionOfSpy:spy];
   XCTAssertEqual(spy.callCount, 1);
   XCTAssertFalse(spy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -204,7 +221,8 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(secondSpy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
+  [self waitForCompletionOfSpy:secondSpy];
   XCTAssertEqual(secondSpy.callCount, 1);
   XCTAssertTrue(secondSpy.handled);
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
@@ -231,7 +249,7 @@ NS_ASSUME_NONNULL_BEGIN
   NSDictionary<NSString *, NSString *> *response = @{ @"error" : @"emm_something_wrong" };
   [_handler handleErrorFromResponse:response completion:firstSpy.completion];
 
-  [self waitForMainQueue];
+  [self waitForCompletionOfSpy:firstSpy];
   XCTAssertEqual(firstSpy.callCount, 1);
   XCTAssertTrue(firstSpy.handled);
   XCTAssertNil(_alertPresenter.presentedAlert);
@@ -243,7 +261,7 @@ NS_ASSUME_NONNULL_BEGIN
   [_handler handleErrorFromResponse:response completion:secondSpy.completion];
   XCTAssertEqual(secondSpy.callCount, 0);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
@@ -266,7 +284,7 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
@@ -291,7 +309,7 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
@@ -317,7 +335,7 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
@@ -343,7 +361,7 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
@@ -369,7 +387,7 @@ NS_ASSUME_NONNULL_BEGIN
   XCTAssertEqual(spy.callCount, 0);
   XCTAssertNil(_alertPresenter.presentedAlert);
 
-  [self waitForMainQueue];
+  [self waitForPresentedAlert];
   XCTAssertIdentical(_alertPresenter.presentedOverKeyWindow, _keyWindow);
   UIAlertController *alert = [self presentedAlert];
   if (!alert) return;
