@@ -1377,6 +1377,26 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertEqual(_alertPresenter.dismissCount, 1u);
 }
 
+// Verifies that a token error the EMM handler declines is passed through unchanged, with no alert.
+- (void)testTokenEndpointEMMError_NotHandled {
+  NSError *tokenError = [NSError errorWithDomain:@"anydomain"
+                                            code:12345
+                                        userInfo:@{
+                                          OIDOAuthErrorResponseErrorKey :
+                                              @{ @"error" : @"invalid_grant" }
+                                        }];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self failTokenRequestWithError:tokenError];
+  [self waitForCompletion];
+
+  XCTAssertNil(_alertPresenter.presentedAlert);
+  XCTAssertEqual(_alertPresenter.dismissCount, 0u);
+  XCTAssertTrue(_authError == tokenError, @"should pass the token error through unchanged");
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
+}
 
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
