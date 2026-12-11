@@ -29,7 +29,6 @@
 @import GTMAppAuth;
 @import GTMAppAuthTestHelpers;
 
-#import "GoogleSignIn/Sources/GIDEMMSupport.h"
 #import "GoogleSignIn/Sources/GIDGoogleUser_Private.h"
 #import "GoogleSignIn/Sources/GIDSignIn_Private.h"
 #import "GoogleSignIn/Sources/GIDSignInPreferences.h"
@@ -39,7 +38,12 @@
 @import AppCheckCore;
 #import "GoogleSignIn/Sources/GIDAppCheck/Implementations/GIDAppCheck.h"
 #import "GoogleSignIn/Sources/GIDAppCheck/Implementations/Fake/GIDAppCheckProviderFake.h"
+#import "GoogleSignIn/Sources/GIDApplication/Fake/GIDFakeApplication.h"
+#import "GoogleSignIn/Sources/GIDDevice/Fake/GIDFakeDevice.h"
+#import "GoogleSignIn/Sources/GIDEMMAlertPresenter/Fake/GIDFakeEMMAlertPresenter.h"
 #import "GoogleSignIn/Sources/GIDEMMErrorHandler.h"
+#import "GoogleSignIn/Sources/GIDEMMSupport.h"
+#import "GoogleSignIn/Tests/Unit/UIAlertAction+Testing.h"
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 #import "GoogleSignIn/Sources/GIDAuthStateMigration/Fake/GIDFakeAuthStateMigration.h"
@@ -56,7 +60,6 @@
 @import AppAuth;
 @import AppAuthTestHelpers;
 @import GTMSessionFetcherCore;
-@import OCMock;
 #else
 #import <AppAuth/OIDAuthState.h>
 #import <AppAuth/OIDAuthorizationRequest.h>
@@ -76,7 +79,6 @@
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
 
 #import <GTMSessionFetcher/GTMSessionFetcher.h>
-#import <OCMock/OCMock.h>
 #endif
 
 /// `NSUserDefaults` suite name for testing with `GIDAppCheck`.
@@ -152,7 +154,9 @@ static NSString *const kMultipleClaimsJsonString =
   GIDSignInResult *_signInResult;    // result passed to _completion
   NSError *_authError;               // error passed to _completion
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  BOOL _isEligibleForEMM;            // whether the current iOS version supports EMM
+  GIDFakeApplication *_application;          // stands in for UIApplication
+  GIDFakeEMMAlertPresenter *_alertPresenter;  // records the EMM alert instead of showing it
+  GIDEMMSupport *_emmSupport;                 // real EMM support over the fakes above
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 }
 @end
@@ -164,7 +168,15 @@ static NSString *const kMultipleClaimsJsonString =
 - (void)setUp {
   [super setUp];
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-  _isEligibleForEMM = [UIDevice currentDevice].systemVersion.integerValue >= 9;
+  _application = [[GIDFakeApplication alloc] init];
+  _application.keyWindow = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+  _alertPresenter = [[GIDFakeEMMAlertPresenter alloc] init];
+  GIDEMMErrorHandler *errorHandler =
+      [[GIDEMMErrorHandler alloc] initWithApplication:_application
+                                       alertPresenter:_alertPresenter];
+  GIDFakeDevice *device =
+      [[GIDFakeDevice alloc] initWithSystemName:@"iOS" systemVersion:@"17.1"];
+  _emmSupport = [[GIDEMMSupport alloc] initWithErrorHandler:errorHandler device:device];
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
@@ -209,6 +221,7 @@ static NSString *const kMultipleClaimsJsonString =
     GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
                                        authStateMigrationService:_authStateMigrationService
                                                         appCheck:appCheck
+                                                      emmSupport:_emmSupport
                                                           bundle:_fakeMainBundle
                                                     userDefaults:_testUserDefaults
                                             authorizationService:_authorizationService
@@ -239,6 +252,7 @@ static NSString *const kMultipleClaimsJsonString =
     GIDSignIn *signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
                                        authStateMigrationService:_authStateMigrationService
                                                         appCheck:appCheck
+                                                      emmSupport:_emmSupport
                                                           bundle:_fakeMainBundle
                                                     userDefaults:_testUserDefaults
                                             authorizationService:_authorizationService
@@ -1263,40 +1277,20 @@ static NSString *const kMultipleClaimsJsonString =
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
 
-  NSString *systemName = [UIDevice currentDevice].systemName;
-  if ([systemName isEqualToString:@"iPhone OS"]) {
-    systemName = @"iOS";
-  }
-  NSString *expectedOSVersion = [NSString stringWithFormat:@"%@ %@",
-      systemName, [UIDevice currentDevice].systemVersion];
   NSDictionary<NSString *, NSObject *> *authParams =
       _authorizationService.lastAuthorizationRequest.additionalParameters;
   NSDictionary<NSString *, NSString *> *tokenParams =
       _authorizationService.lastTokenRequest.additionalParameters;
-  if (_isEligibleForEMM) {
-    XCTAssertEqualObjects(authParams[@"emm_support"], kEMMSupport,
-                          @"EMM support should match in auth request");
-    XCTAssertEqualObjects(authParams[@"device_os"], expectedOSVersion,
-                          @"OS version should match in auth request");
-    XCTAssertEqualObjects(tokenParams[@"emm_support"], kEMMSupport,
-                          @"EMM support should match in token request");
-    XCTAssertEqualObjects(tokenParams[@"device_os"],
-                          expectedOSVersion,
-                          @"OS version should match in token request");
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"no passcode info should be in token request");
-  } else {
-    XCTAssertNil(authParams[@"emm_support"],
-                 @"EMM support should not be in auth request for unsupported OS");
-    XCTAssertNil(authParams[@"device_os"],
-                 @"OS version should not be in auth request for unsupported OS");
-    XCTAssertNil(tokenParams[@"emm_support"],
-                 @"EMM support should not be in token request for unsupported OS");
-    XCTAssertNil(tokenParams[@"device_os"],
-                 @"OS version should not be in token request for unsupported OS");
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"passcode info should not be in token request for unsupported OS");
-  }
+  XCTAssertEqualObjects(authParams[@"emm_support"], kEMMSupport,
+                        @"EMM support should match in auth request");
+  XCTAssertEqualObjects(authParams[@"device_os"], @"iOS 17.1",
+                        @"OS version should match in auth request");
+  XCTAssertEqualObjects(tokenParams[@"emm_support"], kEMMSupport,
+                        @"EMM support should match in token request");
+  XCTAssertEqualObjects(tokenParams[@"device_os"], @"iOS 17.1",
+                        @"OS version should match in token request");
+  XCTAssertNil(tokenParams[@"emm_passcode_info"],
+               @"no passcode info should be in token request");
 }
 
 - (void)testEmmPasscodeInfo {
@@ -1306,161 +1300,109 @@ static NSString *const kMultipleClaimsJsonString =
   [self finishAuthorizationWithAdditionalParameters:authorizationParams errorString:nil];
   NSDictionary<NSString *, NSString *> *tokenParams =
       _authorizationService.lastTokenRequest.additionalParameters;
-  if (_isEligibleForEMM) {
-    XCTAssertNotNil(tokenParams[@"emm_passcode_info"],
-                    @"passcode info should be in token request");
-  } else {
-    XCTAssertNil(tokenParams[@"emm_passcode_info"],
-                 @"passcode info should not be in token request for unsupported OS");
-  }
+  XCTAssertNotNil(tokenParams[@"emm_passcode_info"],
+                  @"passcode info should be in token request");
 }
 
 - (void)testAuthEndpointEMMError {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"EMM Specific Error" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams
-                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
-                     completion = [arg copy];
-                     return YES;
-                   }]];
-
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil
-                                        errorString:callbackParams[@"error"]];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:@"emm_passcode_required"];
 
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  XCTAssertNotNil(completion);
-  completion(YES);
+  UIAlertController *alert = [self waitForPresentedAlert];
+  XCTAssertNotNil(alert);
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
+  XCTAssertFalse(_completionCalled);
 
+  alert.actions[0].actionHandler(alert.actions[0]);
   [self waitForCompletion];
 
   XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
   XCTAssertNotNil(_authError, @"should have error");
   XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
   XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
   XCTAssertNil(_signIn.currentUser, @"should not have current user");
+  XCTAssertEqual(_alertPresenter.dismissCount, 1u);
 }
 
 // Verifies that an authorization error the EMM handler declines is reported as unknown.
 - (void)testAuthEndpointEMMError_NotHandled {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"invalid_request" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams
-                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
-                     completion = [arg copy];
-                     return YES;
-                   }]];
-
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil
-                                        errorString:callbackParams[@"error"]];
-
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  XCTAssertNotNil(completion);
-  completion(NO);
-
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:@"invalid_request"];
   [self waitForCompletion];
 
-  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertNil(_alertPresenter.presentedAlert);
   XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
   XCTAssertEqual(_authError.code, kGIDSignInErrorCodeUnknown);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
 }
 
-// Verifies that access_denied is reported as canceled even when the EMM handler claims it.
-- (void)testAuthEndpointEMMError_AccessDeniedTakesPriority {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  id mockEMMErrorHandler = OCMStrictClassMock([GIDEMMErrorHandler class]);
-  [[[mockEMMErrorHandler stub] andReturn:mockEMMErrorHandler] sharedInstance];
-  __block void (^completion)(BOOL handled);
-  NSDictionary<NSString *, NSString *> *callbackParams = @{ @"error" : @"access_denied" };
-  [[mockEMMErrorHandler expect]
-      handleErrorFromResponse:callbackParams
-                   completion:[OCMArg checkWithBlock:^BOOL(id arg) {
-                     completion = [arg copy];
-                     return YES;
-                   }]];
-
+// Verifies that access_denied is reported as canceled after the EMM handler declines it. With
+// the real handler, access_denied is never claimed as an EMM error, so the "priority over a
+// claiming handler" branch of -authorizationErrorWithParameters:isEMMError: cannot be reached
+// from this test.
+- (void)testAuthEndpointEMMError_AccessDenied {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil
-                                        errorString:callbackParams[@"error"]];
-
-  [mockEMMErrorHandler verify];
-  [mockEMMErrorHandler stopMocking];
-  XCTAssertNotNil(completion);
-  completion(YES);
-
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:@"access_denied"];
   [self waitForCompletion];
 
-  XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
-  XCTAssertNotNil(_authError, @"should have error");
+  XCTAssertNil(_alertPresenter.presentedAlert);
   XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
   XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
-  XCTAssertNil(_signIn.currentUser, @"should not have current user");
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
 }
 
 - (void)testTokenEndpointEMMError {
-  if (!_isEligibleForEMM) {
-    return;
-  }
-
-  __block void (^completion)(NSError *);
-  NSDictionary *errorJSON = @{ @"error" : @"EMM Specific Error" };
   NSError *emmError = [NSError errorWithDomain:@"anydomain"
                                           code:12345
-                                      userInfo:@{ OIDOAuthErrorFieldError : errorJSON }];
-  id emmSupport = OCMStrictClassMock([GIDEMMSupport class]);
-  [[[emmSupport expect] classMethod]
-      handleTokenFetchEMMError:emmError
-                    completion:[OCMArg checkWithBlock:^BOOL(id arg) {
-                      completion = [arg copy];
-                      return YES;
-                    }]];
+                                      userInfo:@{
+                                        OIDOAuthErrorResponseErrorKey :
+                                            @{ @"error" : @"emm_passcode_required" }
+                                      }];
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self failTokenRequestWithError:emmError];
 
-  [emmSupport verify];
-  [emmSupport stopMocking];
+  UIAlertController *alert = [self waitForPresentedAlert];
+  XCTAssertNotNil(alert);
+  XCTAssertEqual(alert.actions.count, 2u);
+  XCTAssertEqual(alert.actions[0].style, UIAlertActionStyleCancel);
+  XCTAssertFalse(_completionCalled);
 
-  NSError *handledError = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                              code:kGIDSignInErrorCodeEMM
-                                          userInfo:emmError.userInfo];
-  XCTAssertNotNil(completion);
-  completion(handledError);
-
+  alert.actions[0].actionHandler(alert.actions[0]);
   [self waitForCompletion];
 
   XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
-  XCTAssertTrue(_completionCalled, @"should call delegate");
   XCTAssertNotNil(_authError, @"should have error");
   XCTAssertEqualObjects(_authError.domain, kGIDSignInErrorDomain);
   XCTAssertEqual(_authError.code, kGIDSignInErrorCodeEMM);
+  XCTAssertEqualObjects(_authError.userInfo, emmError.userInfo);
   XCTAssertNil(_signIn.currentUser, @"should not have current user");
+  XCTAssertEqual(_alertPresenter.dismissCount, 1u);
+}
+
+// Verifies that a token error the EMM handler declines is passed through unchanged, with no alert.
+- (void)testTokenEndpointEMMError_NotHandled {
+  NSError *tokenError = [NSError errorWithDomain:@"anydomain"
+                                            code:12345
+                                        userInfo:@{
+                                          OIDOAuthErrorResponseErrorKey :
+                                              @{ @"error" : @"invalid_grant" }
+                                        }];
+
+  [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
+  [self failTokenRequestWithError:tokenError];
+  [self waitForCompletion];
+
+  XCTAssertNil(_alertPresenter.presentedAlert);
+  XCTAssertEqual(_alertPresenter.dismissCount, 0u);
+  XCTAssertTrue(_authError == tokenError, @"should pass the token error through unchanged");
+  XCTAssertNil(_signIn.currentUser);
+  XCTAssertNil(_authSessionStore.savedAuthSession);
 }
 
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
@@ -1477,12 +1419,23 @@ static NSString *const kMultipleClaimsJsonString =
   _authorizationService = [[OIDFakeAuthorizationService alloc] init];
   _authSessionStore = [[GTMAuthSessionStoreFake alloc] init];
   _fetcherService = [[GIDFakeFetcherService alloc] init];
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+  _signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
+                           authStateMigrationService:_authStateMigrationService
+                                            appCheck:nil
+                                          emmSupport:_emmSupport
+                                              bundle:_fakeMainBundle
+                                        userDefaults:_testUserDefaults
+                                authorizationService:_authorizationService
+                                      fetcherService:_fetcherService];
+#else
   _signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
                            authStateMigrationService:_authStateMigrationService
                                               bundle:_fakeMainBundle
                                         userDefaults:_testUserDefaults
                                 authorizationService:_authorizationService
                                       fetcherService:_fetcherService];
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
   __weak GIDSignInTest *weakSelf = self;
   _completion = ^(GIDSignInResult *_Nullable signInResult, NSError *_Nullable error) {
@@ -1661,6 +1614,19 @@ static NSString *const kMultipleClaimsJsonString =
   }
   XCTAssertTrue(_completionCalled, @"the sign-in completion was not called within 1s");
 }
+
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+// Runs the main run loop until `_alertPresenter` has an alert on screen, for at most 1s, and
+// returns that alert, or nil if none was presented in time.
+- (nullable UIAlertController *)waitForPresentedAlert {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+  while (!_alertPresenter.presentedAlert && [deadline timeIntervalSinceNow] > 0) {
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  return _alertPresenter.presentedAlert;
+}
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
 // Runs the full happy path (start, authorize, exchange the code for the fat ID token, wait) and
 // returns the signed-in user.
