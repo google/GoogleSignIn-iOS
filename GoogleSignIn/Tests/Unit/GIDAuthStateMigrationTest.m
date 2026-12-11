@@ -15,6 +15,7 @@
 #import <XCTest/XCTest.h>
 
 #import "GoogleSignIn/Sources/GIDAuthStateMigration/GIDAuthStateMigration.h"
+#import "GoogleSignIn/Sources/GIDAuthStateMigration/Fake/GIDFakeLegacyKeychain.h"
 #import "GoogleSignIn/Sources/GIDBundle/Fake/GIDFakeBundle.h"
 #import "GoogleSignIn/Sources/GIDSignInCallbackSchemes.h"
 #if TARGET_OS_OSX
@@ -63,8 +64,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface GIDAuthStateMigration ()
 
-+ (nullable NSString *)passwordForService:(NSString *)service;
-
 /// Returns a `GTMAuthSession` given the provided token URL.
 ///
 /// This method enables using an instance of `GIDAuthStateMigration` that is created with a fake
@@ -81,7 +80,8 @@ NS_ASSUME_NONNULL_BEGIN
   // Suite-scoped user defaults injected into the migration under test.
   NSUserDefaults *_userDefaults;
   id _mockGTMAppAuthFetcherAuthorization;
-  id _mockGIDAuthStateMigration;
+  // The legacy keychain injected into the migration under test.
+  GIDFakeLegacyKeychain *_legacyKeychain;
   id _mockGTMKeychainStore;
   id _mockKeychainHelper;
   // The bundle injected into the migration under test.
@@ -100,7 +100,7 @@ NS_ASSUME_NONNULL_BEGIN
   [_userDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
   _bundle = [[GIDFakeBundle alloc] initWithBundleIdentifier:kBundleID infoDictionary:@{}];
   _mockGTMAppAuthFetcherAuthorization = OCMStrictClassMock([GTMAuthSession class]);
-  _mockGIDAuthStateMigration = OCMStrictClassMock([GIDAuthStateMigration class]);
+  _legacyKeychain = [[GIDFakeLegacyKeychain alloc] init];
   _mockGTMKeychainStore = OCMStrictClassMock([GTMKeychainStore class]);
   _mockKeychainHelper = OCMProtocolMock(@protocol(GTMKeychainHelper));
   _mockGIDSignInCallbackSchemes = OCMStrictClassMock([GIDSignInCallbackSchemes class]);
@@ -117,8 +117,6 @@ NS_ASSUME_NONNULL_BEGIN
   [_userDefaults removePersistentDomainForName:kUserDefaultsSuiteName];
   [_mockGTMAppAuthFetcherAuthorization verify];
   [_mockGTMAppAuthFetcherAuthorization stopMocking];
-  [_mockGIDAuthStateMigration verify];
-  [_mockGIDAuthStateMigration stopMocking];
   [_mockGTMKeychainStore verify];
   [_mockGTMKeychainStore stopMocking];
   [_mockKeychainHelper verify];
@@ -150,6 +148,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -174,6 +173,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -191,6 +191,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -208,6 +209,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -222,6 +224,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   GTMAuthSession *authorization =
@@ -236,6 +239,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   GTMAuthSession *authorization =
@@ -255,6 +259,7 @@ NS_ASSUME_NONNULL_BEGIN
 
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -271,6 +276,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)testMigrateIfNeeded_isFreshInstall {
   GIDAuthStateMigration *migration =
       [[GIDAuthStateMigration alloc] initWithKeychainStore:_mockGTMKeychainStore
+                                            legacyKeychain:_legacyKeychain
                                               userDefaults:_userDefaults
                                                     bundle:_bundle];
   [migration migrateIfNeededWithTokenURL:[NSURL URLWithString:kTokenURL]
@@ -294,8 +300,7 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)setUpCommonExtractAuthorizationMocksWithFingerPrint:(NSString *)fingerprint {
-  [[[_mockGIDAuthStateMigration expect] andReturn:fingerprint]
-      passwordForService:kFingerprintService];
+  [_legacyKeychain setPassword:fingerprint forService:kFingerprintService];
   (void)[[[_mockKeychainHelper expect] andReturn:kGTMOAuth2PersistenceString]
       passwordForService:fingerprint error:OCMArg.anyObjectRef];
   [[[_mockGTMKeychainStore expect] andReturn:_mockKeychainHelper] keychainHelper];
@@ -303,8 +308,9 @@ NS_ASSUME_NONNULL_BEGIN
   (void)[[[_mockGIDSignInCallbackSchemes expect] andReturn:_mockGIDSignInCallbackSchemes]
       initWithClientIdentifier:kClientID bundle:OCMOCK_ANY];
   [[[_mockGIDSignInCallbackSchemes expect] andReturn:kDotReversedClientID] clientIdentifierScheme];
-  [[[_mockGIDAuthStateMigration expect] andReturn:kAdditionalTokenRequestParameters]
-      passwordForService:[self additionalTokenRequestParametersKeyFromFingerprint:fingerprint]];
+  NSString *parametersService =
+      [self additionalTokenRequestParametersKeyFromFingerprint:fingerprint];
+  [_legacyKeychain setPassword:kAdditionalTokenRequestParameters forService:parametersService];
 }
 
 @end
