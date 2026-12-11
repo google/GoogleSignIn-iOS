@@ -1193,6 +1193,28 @@ static NSString *const kNewScope = @"newScope";
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
+// Only `GIDSignIn` reports a mismatch now, so getting one shows the public method forwarded to it.
+- (void)testAddScopes_forwardsToSignIn {
+  GIDGoogleUser *user = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
+                                                idTokenExpiresIn:kIDTokenExpiresIn];
+
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Completion is called."];
+  [user addScopes:@[ kNewScope ]
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+      presentingViewController:[[UIViewController alloc] init]
+#elif TARGET_OS_OSX
+              presentingWindow:[[NSWindow alloc] init]
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
+    XCTAssertNil(signInResult);
+    XCTAssertEqualObjects(error.domain, kGIDSignInErrorDomain);
+    XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
+    [expectation fulfill];
+  }];
+  [self waitForExpectations:@[ expectation ] timeout:1];
+}
+
 #pragma mark - Helpers
 
 // Returns a GIDGoogleUser with different tokens expiresIn time. The token strings are constants.
