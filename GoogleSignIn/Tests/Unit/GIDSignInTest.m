@@ -652,9 +652,11 @@ static NSString *const kMultipleClaimsJsonString =
   __block NSError *addScopesError;
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
   [_signIn addScopes:@[ kNewScope ]
+                       forUser:originalUser
       presentingViewController:_presentingViewController
 #elif TARGET_OS_OSX
   [_signIn addScopes:@[ kNewScope ]
+                       forUser:originalUser
               presentingWindow:_presentingWindow
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
                     completion:^(GIDSignInResult *_Nullable signInResult,
@@ -703,9 +705,11 @@ static NSString *const kMultipleClaimsJsonString =
   __block NSError *addScopesError;
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
   [_signIn addScopes:@[ kNewScope ]
+                       forUser:originalUser
       presentingViewController:_presentingViewController
 #elif TARGET_OS_OSX
   [_signIn addScopes:@[ kNewScope ]
+                       forUser:originalUser
               presentingWindow:_presentingWindow
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
                     completion:^(GIDSignInResult *_Nullable signInResult,
@@ -742,8 +746,6 @@ static NSString *const kMultipleClaimsJsonString =
 
   XCTestExpectation *addScopesExpectation =
       [self expectationWithDescription:@"addScopes completion called"];
-  __block GIDSignInResult *addScopesResult;
-  __block NSError *addScopesError;
   [_signIn addScopes:@[ kNewScope ]
                        forUser:user
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
@@ -753,8 +755,8 @@ static NSString *const kMultipleClaimsJsonString =
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
                     completion:^(GIDSignInResult *_Nullable signInResult,
                                  NSError *_Nullable error) {
-    addScopesResult = signInResult;
-    addScopesError = error;
+    XCTAssertNil(error);
+    XCTAssertEqual(signInResult.user, user);
     [addScopesExpectation fulfill];
   }];
 
@@ -765,9 +767,6 @@ static NSString *const kMultipleClaimsJsonString =
   [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
-
-  XCTAssertNil(addScopesError);
-  XCTAssertEqual(addScopesResult.user, user);
 }
 
 // Verifies that a user who is no longer the current user (e.g. kept across a sign-out and a new

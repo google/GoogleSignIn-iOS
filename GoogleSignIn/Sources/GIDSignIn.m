@@ -381,18 +381,22 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 }
 
 - (void)addScopes:(NSArray<NSString *> *)scopes
+                     forUser:(GIDGoogleUser *)user
     presentingViewController:(UIViewController *)presentingViewController
                   completion:(nullable GIDSignInCompletion)completion {
-  GIDConfiguration *configuration = self.currentUser.configuration;
+  if (user != self.currentUser) {
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeMismatchWithCurrentUser];
+    return;
+  }
   GIDSignInInternalOptions *options =
-      [GIDSignInInternalOptions defaultOptionsWithConfiguration:configuration
+      [GIDSignInInternalOptions defaultOptionsWithConfiguration:user.configuration
                                        presentingViewController:presentingViewController
-                                                      loginHint:self.currentUser.profile.email
+                                                      loginHint:user.profile.email
                                                   addScopesFlow:YES
                                                      completion:completion];
 
   OIDAuthorizationRequest *lastAuthorizationRequest =
-      self.currentUser.authState.lastAuthorizationResponse.request;
+      user.authState.lastAuthorizationResponse.request;
   NSString *lastClaimsAsJSON =
       lastAuthorizationRequest.additionalParameters[kClaimsParameter];
   if (lastClaimsAsJSON) {
@@ -401,19 +405,12 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 
   NSSet<NSString *> *requestedScopes = [NSSet setWithArray:scopes];
   NSMutableSet<NSString *> *grantedScopes =
-      [NSMutableSet setWithArray:self.currentUser.grantedScopes];
+      [NSMutableSet setWithArray:user.grantedScopes];
 
   // Check to see if all requested scopes have already been granted.
   if ([requestedScopes isSubsetOfSet:grantedScopes]) {
     // All requested scopes have already been granted, notify callback of failure.
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeScopesAlreadyGranted
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeScopesAlreadyGranted];
     return;
   }
 
@@ -422,24 +419,6 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   options.scopes = [grantedScopes allObjects];
 
   [self signInWithOptions:options];
-}
-
-- (void)addScopes:(NSArray<NSString *> *)scopes
-                     forUser:(GIDGoogleUser *)user
-    presentingViewController:(UIViewController *)presentingViewController
-                  completion:(nullable GIDSignInCompletion)completion {
-  if (user != self.currentUser) {
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeMismatchWithCurrentUser
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
-    return;
-  }
-  [self addScopes:scopes presentingViewController:presentingViewController completion:completion];
 }
 
 #elif TARGET_OS_OSX
@@ -539,18 +518,22 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 }
 
 - (void)addScopes:(NSArray<NSString *> *)scopes
- presentingWindow:(NSWindow *)presentingWindow
-       completion:(nullable GIDSignInCompletion)completion {
-  GIDConfiguration *configuration = self.currentUser.configuration;
+             forUser:(GIDGoogleUser *)user
+    presentingWindow:(NSWindow *)presentingWindow
+          completion:(nullable GIDSignInCompletion)completion {
+  if (user != self.currentUser) {
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeMismatchWithCurrentUser];
+    return;
+  }
   GIDSignInInternalOptions *options =
-      [GIDSignInInternalOptions defaultOptionsWithConfiguration:configuration
+      [GIDSignInInternalOptions defaultOptionsWithConfiguration:user.configuration
                                                presentingWindow:presentingWindow
-                                                      loginHint:self.currentUser.profile.email
+                                                      loginHint:user.profile.email
                                                   addScopesFlow:YES
                                                      completion:completion];
 
   OIDAuthorizationRequest *lastAuthorizationRequest =
-      self.currentUser.authState.lastAuthorizationResponse.request;
+      user.authState.lastAuthorizationResponse.request;
   NSString *lastClaimsAsJSON =
       lastAuthorizationRequest.additionalParameters[kClaimsParameter];
   if (lastClaimsAsJSON) {
@@ -559,19 +542,12 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 
   NSSet<NSString *> *requestedScopes = [NSSet setWithArray:scopes];
   NSMutableSet<NSString *> *grantedScopes =
-      [NSMutableSet setWithArray:self.currentUser.grantedScopes];
+      [NSMutableSet setWithArray:user.grantedScopes];
 
   // Check to see if all requested scopes have already been granted.
   if ([requestedScopes isSubsetOfSet:grantedScopes]) {
     // All requested scopes have already been granted, notify callback of failure.
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeScopesAlreadyGranted
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeScopesAlreadyGranted];
     return;
   }
 
@@ -580,24 +556,6 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   options.scopes = [grantedScopes allObjects];
 
   [self signInWithOptions:options];
-}
-
-- (void)addScopes:(NSArray<NSString *> *)scopes
-             forUser:(GIDGoogleUser *)user
-    presentingWindow:(NSWindow *)presentingWindow
-          completion:(nullable GIDSignInCompletion)completion {
-  if (user != self.currentUser) {
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeMismatchWithCurrentUser
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
-    return;
-  }
-  [self addScopes:scopes presentingWindow:presentingWindow completion:completion];
 }
 
 #endif // TARGET_OS_OSX
@@ -1410,6 +1368,19 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
     errorCode = kGIDSignInErrorCodeCanceled;
   }
   return [self errorWithString:errorString code:errorCode];
+}
+
+// Calls `completion`, if there is one, asynchronously on the main queue with no result and a
+// `kGIDSignInErrorDomain` error with `code`.
+- (void)callCompletion:(nullable GIDSignInCompletion)completion
+         withErrorCode:(GIDSignInErrorCode)code {
+  if (!completion) {
+    return;
+  }
+  NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain code:code userInfo:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    completion(nil, error);
+  });
 }
 
 - (NSError *)errorWithString:(NSString *)errorString code:(GIDSignInErrorCode)code {
