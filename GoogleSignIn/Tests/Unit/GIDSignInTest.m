@@ -96,7 +96,6 @@ static NSString * const kWrongPathURL = @"com.google.UnitTests:/wrong_path";
 
 static NSString * const kEMMRestartAuthURL =
      @"com.google.UnitTests:///emmcallback?action=restart_auth";
-
 static NSString * const kOpenIDRealmKey = @"openid.realm";
 static NSString * const kErrorDomain = @"ERROR_DOMAIN";
 static NSInteger const kErrorCode = 212;
@@ -104,6 +103,9 @@ static NSInteger const kErrorCode = 212;
 static NSString *const kEMMSupport = @"1";
 
 static NSString *const kNewScope = @"newScope";
+
+/// An access token that differs from `kAccessToken`, returned by a refresh.
+static NSString *const kRefreshedAccessToken = @"RefreshedAccessToken";
 
 static NSString *const kEssentialAuthTimeClaimJsonString =
     @"{\"id_token\":{\"auth_time\":{\"essential\":true}}}";
@@ -171,9 +173,6 @@ static NSString *const kMultipleClaimsJsonString =
   _presentingWindow = [[NSWindow alloc] init];
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
 
-  _authorizationService = [[OIDFakeAuthorizationService alloc] init];
-  _authSessionStore = [[GTMAuthSessionStoreFake alloc] init];
-  _fetcherService = [[GIDFakeFetcherService alloc] init];
   _authStateMigrationService = [[GIDFakeAuthStateMigration alloc] init];
   _fakeMainBundle = [[GIDFakeMainBundle alloc] initWithClientID:kClientId];
   [_fakeMainBundle fakeAllSchemesSupported];
@@ -495,38 +494,43 @@ static NSString *const kMultipleClaimsJsonString =
                         OIDGrantTypeRefreshToken);
   XCTAssertEqualObjects(_authorizationService.lastTokenRequest.refreshToken, kRefreshToken);
 
-  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:@(3600)];
+  [self finishTokenRequestWithIDToken:nil accessToken:kRefreshedAccessToken expiresIn:@(3600)];
   [self waitForExpectations:@[ expectation ] timeout:1];
 
   XCTAssertNil(restoredError);
   XCTAssertNotNil(_signIn.currentUser);
   XCTAssertEqual(_signIn.currentUser, restoredUser);
-  XCTAssertNotNil(_authSessionStore.savedAuthSession);
+  XCTAssertEqualObjects(restoredUser.accessToken.tokenString, kRefreshedAccessToken);
+  XCTAssertEqualObjects(_authSessionStore.savedAuthSession.authState.lastTokenResponse.accessToken,
+                        kRefreshedAccessToken);
 }
 
 - (void)testOAuthLogin_AdditionalScopes {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   NSString *expectedScopeString = [@[ @"email", @"profile" ] componentsJoinedByString:@" "];
   XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
+  XCTAssertNil(_authError);
 
   [self resetSignIn];
   [self startSignInWithHint:_hint additionalScopes:@[ kScope ] nonce:nil claims:nil];
   expectedScopeString = [@[ kScope, @"email", @"profile" ] componentsJoinedByString:@" "];
   XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
+  XCTAssertNil(_authError);
 
   [self resetSignIn];
   [self startSignInWithHint:_hint additionalScopes:@[ kScope, kScope2 ] nonce:nil claims:nil];
   expectedScopeString = [@[ kScope, kScope2, @"email", @"profile" ] componentsJoinedByString:@" "];
   XCTAssertEqualObjects(_authorizationService.lastAuthorizationRequest.scope, expectedScopeString);
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
+  XCTAssertNil(_authError);
 }
 
 - (void)testOAuthLogin_WithAuthTimeClaim_FormatsParametersCorrectly {
@@ -600,7 +604,7 @@ static NSString *const kMultipleClaimsJsonString =
   NSSet<GIDClaim *> *claims = [NSSet setWithArray:@[ authTimeClaim, AMRClaim ]];
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:claims];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:[OIDTokenResponse fatIDTokenWithClaims]
                           accessToken:kAccessToken
                             expiresIn:nil];
@@ -629,6 +633,7 @@ static NSString *const kMultipleClaimsJsonString =
 
 - (void)testAddScopes {
   GIDGoogleUser *originalUser = [self signInSuccessfully];
+  XCTAssertFalse([originalUser.grantedScopes containsObject:kNewScope]);
   GTMAuthSession *initialSession = _authSessionStore.savedAuthSession;
   XCTAssertNotNil(initialSession);
 
@@ -659,13 +664,17 @@ static NSString *const kMultipleClaimsJsonString =
       [NSSet setWithObjects:kNewScope, OIDAuthorizationRequestTestingScope2, nil];
   XCTAssertEqualObjects(requestedScopes, expectedScopes);
 
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
-  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil
+                          accessToken:kAccessToken
+                            expiresIn:nil
+                                scope:authRequest.scope];
   [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
 
   XCTAssertNil(addScopesError);
   XCTAssertNotNil(addScopesResult);
   XCTAssertEqual(addScopesResult.user, originalUser);
+  XCTAssertEqualObjects([NSSet setWithArray:originalUser.grantedScopes], expectedScopes);
   XCTAssertNotNil(_authSessionStore.savedAuthSession);
   XCTAssertNotEqual(_authSessionStore.savedAuthSession, initialSession);
 }
@@ -676,7 +685,7 @@ static NSString *const kMultipleClaimsJsonString =
            additionalScopes:nil
                       nonce:nil
                      claims:[NSSet setWithObject:authTimeClaim]];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
   GIDGoogleUser *originalUser = _signIn.currentUser;
@@ -713,7 +722,7 @@ static NSString *const kMultipleClaimsJsonString =
                         kNonEssentialAuthTimeClaimJsonString,
                         @"Claims JSON should be correctly formatted");
 
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
 
@@ -730,7 +739,7 @@ static NSString *const kMultipleClaimsJsonString =
                                                          openIDRealm:kOpenIDRealm];
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
 
   NSDictionary<NSString *, NSString *> *params =
       _authorizationService.lastTokenRequest.additionalParameters;
@@ -859,7 +868,7 @@ static NSString *const kMultipleClaimsJsonString =
 
 - (void)testOAuthLogin_ConsentCanceled {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:@"access_denied"];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:@"access_denied"];
   [self waitForCompletion];
 
   XCTAssertEqual(_authError.code, kGIDSignInErrorCodeCanceled);
@@ -885,7 +894,7 @@ static NSString *const kMultipleClaimsJsonString =
                                                     code:1
                                                 userInfo:nil];
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
 
@@ -938,11 +947,13 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNil(_authSessionStore.savedAuthSession, @"should remove keychain");
 }
 
-- (void)testNotHandleWrongScheme {
+- (void)testHandleURL_returnsNoWhenPendingFlowRejectsURL {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   _authorizationService.lastAuthorizationSession.resumeResult = NO;
-  XCTAssertFalse([_signIn handleURL:[NSURL URLWithString:kWrongSchemeURL]],
-                 @"should not handle URL");
+  NSURL *wrongSchemeURL = [NSURL URLWithString:kWrongSchemeURL];
+  XCTAssertFalse([_signIn handleURL:wrongSchemeURL], @"should not handle URL");
+  XCTAssertEqualObjects(_authorizationService.lastAuthorizationSession.lastResumedURL,
+                        wrongSchemeURL);
   XCTAssertNil(_authSessionStore.savedAuthSession, @"should not save to keychain");
   XCTAssertFalse(_completionCalled, @"should not call delegate");
 }
@@ -960,6 +971,7 @@ static NSString *const kMultipleClaimsJsonString =
   NSURL *continueURL = [NSURL URLWithString:kContinueURL];
   XCTAssertTrue([_signIn handleURL:continueURL]);
   XCTAssertEqualObjects(_authorizationService.lastAuthorizationSession.lastResumedURL, continueURL);
+  XCTAssertFalse([_signIn handleURL:continueURL], @"the resumed flow should have been cleared");
 }
 
 #pragma mark - Test Fresh Install
@@ -1247,7 +1259,7 @@ static NSString *const kMultipleClaimsJsonString =
 
 - (void)testEmmSupportRequestParameters {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
 
   NSString *systemName = [UIDevice currentDevice].systemName;
   if ([systemName isEqualToString:@"iPhone OS"]) {
@@ -1287,10 +1299,9 @@ static NSString *const kMultipleClaimsJsonString =
 
 - (void)testEmmPasscodeInfo {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:
-            [self additionalParametersWithEMMPasscodeInfoRequired:YES claimsAsJSONRequired:NO]
-                                              nonce:nil
-                                        errorString:nil];
+  NSDictionary<NSString *, NSString *> *authorizationParams =
+      @{ @"emm_passcode_info_required" : @"1" };
+  [self finishAuthorizationWithAdditionalParameters:authorizationParams errorString:nil];
   NSDictionary<NSString *, NSString *> *tokenParams =
       _authorizationService.lastTokenRequest.additionalParameters;
   if (_isEligibleForEMM) {
@@ -1320,7 +1331,6 @@ static NSString *const kMultipleClaimsJsonString =
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   [self finishAuthorizationWithAdditionalParameters:nil
-                                              nonce:nil
                                         errorString:callbackParams[@"error"]];
 
   [mockEMMErrorHandler verify];
@@ -1357,7 +1367,6 @@ static NSString *const kMultipleClaimsJsonString =
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   [self finishAuthorizationWithAdditionalParameters:nil
-                                              nonce:nil
                                         errorString:callbackParams[@"error"]];
 
   [mockEMMErrorHandler verify];
@@ -1394,7 +1403,6 @@ static NSString *const kMultipleClaimsJsonString =
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
   [self finishAuthorizationWithAdditionalParameters:nil
-                                              nonce:nil
                                         errorString:callbackParams[@"error"]];
 
   [mockEMMErrorHandler verify];
@@ -1431,7 +1439,7 @@ static NSString *const kMultipleClaimsJsonString =
                     }]];
 
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self failTokenRequestWithError:emmError];
 
   [emmSupport verify];
@@ -1457,12 +1465,16 @@ static NSString *const kMultipleClaimsJsonString =
 
 #pragma mark - Helpers
 
-// Recreates `_signIn` and resets the shared completion recording state.
+// Recreates `_signIn` with fresh authorization service, session store and fetcher service fakes,
+// and resets the shared completion recording state.
 - (void)resetSignIn {
   _completionCalled = NO;
   _signInResult = nil;
   _authError = nil;
 
+  _authorizationService = [[OIDFakeAuthorizationService alloc] init];
+  _authSessionStore = [[GTMAuthSessionStoreFake alloc] init];
+  _fetcherService = [[GIDFakeFetcherService alloc] init];
   _signIn = [[GIDSignIn alloc] initWithKeychainStore:_authSessionStore
                            authStateMigrationService:_authStateMigrationService
                                               bundle:_fakeMainBundle
@@ -1563,11 +1575,10 @@ static NSString *const kMultipleClaimsJsonString =
 // Completes the pending authorization request with a response built from the arguments.
 - (void)finishAuthorizationWithAdditionalParameters:
             (nullable NSDictionary<NSString *, NSString *> *)additionalParameters
-                                              nonce:(nullable NSString *)nonce
                                         errorString:(nullable NSString *)errorString {
   OIDAuthorizationResponse *testResponse =
       [OIDAuthorizationResponse testInstanceWithAdditionalParameters:additionalParameters
-                                                               nonce:nonce
+                                                               nonce:nil
                                                          errorString:errorString];
   NSMutableDictionary<NSString *, NSObject<NSCopying> *> *parameters =
       [NSMutableDictionary dictionary];
@@ -1600,6 +1611,18 @@ static NSString *const kMultipleClaimsJsonString =
 - (void)finishTokenRequestWithIDToken:(nullable NSString *)idToken
                           accessToken:(NSString *)accessToken
                             expiresIn:(nullable NSNumber *)expiresIn {
+  [self finishTokenRequestWithIDToken:idToken
+                          accessToken:accessToken
+                            expiresIn:expiresIn
+                                scope:nil];
+}
+
+// Completes the pending token request with a response that grants `scope`. A nil `scope` grants
+// the default scope of `OIDTokenResponse+Testing`.
+- (void)finishTokenRequestWithIDToken:(nullable NSString *)idToken
+                          accessToken:(NSString *)accessToken
+                            expiresIn:(nullable NSNumber *)expiresIn
+                                scope:(nullable NSString *)scope {
   XCTAssertNotNil(_authorizationService.lastTokenRequest);
   XCTAssertNotNil(_authorizationService.lastTokenCallback);
   OIDTokenResponse *response =
@@ -1607,6 +1630,8 @@ static NSString *const kMultipleClaimsJsonString =
                                     accessToken:accessToken
                                       expiresIn:expiresIn
                                    refreshToken:kRefreshToken
+                               refreshExpiresIn:nil
+                                          scope:scope
                                    tokenRequest:_authorizationService.lastTokenRequest];
   _authorizationService.lastTokenCallback(response, nil);
 }
@@ -1632,7 +1657,7 @@ static NSString *const kMultipleClaimsJsonString =
 // returns the signed-in user.
 - (GIDGoogleUser *)signInSuccessfully {
   [self startSignInWithHint:_hint additionalScopes:nil nonce:nil claims:nil];
-  [self finishAuthorizationWithAdditionalParameters:nil nonce:nil errorString:nil];
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
   [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
   [self waitForCompletion];
   XCTAssertNil(_authError);
@@ -1705,24 +1730,6 @@ static NSString *const kMultipleClaimsJsonString =
   if (hasCallback) {
     [self waitForExpectations:expectations timeout:1];
   }
-}
-
-#pragma mark - Private Helpers
-
-- (NSDictionary<NSString *, NSString *> *)
-    additionalParametersWithEMMPasscodeInfoRequired:(BOOL)emmPasscodeInfoRequired
-                               claimsAsJSONRequired:(BOOL)claimsAsJSONRequired {
-  NSMutableDictionary<NSString *, NSString *> *additionalParameters =
-      [NSMutableDictionary dictionary];
-
-  if (emmPasscodeInfoRequired) {
-    additionalParameters[@"emm_passcode_info_required"] = @"1";
-  }
-  if (claimsAsJSONRequired) {
-    additionalParameters[@"claims"] = kNonEssentialAuthTimeClaimJsonString;
-  }
-
-  return [additionalParameters copy];
 }
 
 @end
