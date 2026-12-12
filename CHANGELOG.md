@@ -1,4 +1,6 @@
 # Unreleased
+- Swift Package Manager now requires AppAuth 3.1.0 or later.
+- Swift Package Manager now requires GTMAppAuth 6.1.0 or later.
 - Removed the podspecs, the samples' Podfiles and `ForPod` projects, and the CocoaPods CI jobs. Google Sign-In 10.1.0 remains the last version on CocoaPods; later releases are distributed through Swift Package Manager only. See [MIGRATING_FROM_COCOAPODS.md](https://github.com/google/GoogleSignIn-iOS/blob/main/MIGRATING_FROM_COCOAPODS.md). ([#607](https://github.com/google/GoogleSignIn-iOS/issues/607))
 
 # 10.1.0

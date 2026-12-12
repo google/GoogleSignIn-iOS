@@ -34,7 +34,6 @@
 @import AppCheckCore;
 #import "GoogleSignIn/Sources/GIDAppCheck/Implementations/GIDAppCheck.h"
 #import "GoogleSignIn/Sources/GIDAppCheck/UI/GIDActivityIndicatorViewController.h"
-#import "GoogleSignIn/Sources/GIDEMMErrorHandler.h"
 #import "GoogleSignIn/Sources/GIDTimedLoader/GIDTimedLoader.h"
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
@@ -185,15 +184,25 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
   GIDClaimsInternalOptions *_claimsInternalOptions;
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   GIDAppCheck *_appCheck API_AVAILABLE(ios(14));
+  // Builds the EMM request parameters and handles EMM errors.
+  GIDEMMSupport *_emmSupport;
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   // AppAuth configuration object.
   OIDServiceConfiguration *_appAuthConfiguration;
   // AppAuth external user-agent session state.
   id<OIDExternalUserAgentSession> _currentAuthorizationFlow;
+  // AppAuth service for presenting authorization requests and performing token requests.
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  id<OIDAuthorizationServiceIOSProtocol> _authorizationService;
+#elif TARGET_OS_OSX
+  id<OIDAuthorizationServiceMacProtocol> _authorizationService;
+#endif // TARGET_OS_OSX
+  // Fetcher service for the SDK's own HTTPS requests.
+  id<GTMSessionFetcherServiceProtocol> _fetcherService;
   // Flag to indicate that the auth flow is restarting.
   BOOL _restarting;
   // Keychain manager for GTMAppAuth
-  GTMKeychainStore *_keychainStore;
+  id<GTMAuthSessionStore> _keychainStore;
   // The bundle whose Info.plist supplies the configuration and URL schemes.
   id<GIDBundle> _bundle;
   // The user defaults that record whether the app has run before.
@@ -267,7 +276,9 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
       [[OIDIDToken alloc] initWithIDTokenString:authState.lastTokenResponse.idToken];
   GIDProfileData *profileData = [self profileDataWithIDToken:idToken];
 
-  GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:authState profileData:profileData];
+  GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:authState
+                                                     profileData:profileData
+                                            authorizationService:_authorizationService];
   self.currentUser = user;
   return YES;
 }
@@ -370,18 +381,22 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 }
 
 - (void)addScopes:(NSArray<NSString *> *)scopes
+                     forUser:(GIDGoogleUser *)user
     presentingViewController:(UIViewController *)presentingViewController
                   completion:(nullable GIDSignInCompletion)completion {
-  GIDConfiguration *configuration = self.currentUser.configuration;
+  if (user != self.currentUser) {
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeMismatchWithCurrentUser];
+    return;
+  }
   GIDSignInInternalOptions *options =
-      [GIDSignInInternalOptions defaultOptionsWithConfiguration:configuration
+      [GIDSignInInternalOptions defaultOptionsWithConfiguration:user.configuration
                                        presentingViewController:presentingViewController
-                                                      loginHint:self.currentUser.profile.email
+                                                      loginHint:user.profile.email
                                                   addScopesFlow:YES
                                                      completion:completion];
 
   OIDAuthorizationRequest *lastAuthorizationRequest =
-      self.currentUser.authState.lastAuthorizationResponse.request;
+      user.authState.lastAuthorizationResponse.request;
   NSString *lastClaimsAsJSON =
       lastAuthorizationRequest.additionalParameters[kClaimsParameter];
   if (lastClaimsAsJSON) {
@@ -390,19 +405,12 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 
   NSSet<NSString *> *requestedScopes = [NSSet setWithArray:scopes];
   NSMutableSet<NSString *> *grantedScopes =
-      [NSMutableSet setWithArray:self.currentUser.grantedScopes];
+      [NSMutableSet setWithArray:user.grantedScopes];
 
   // Check to see if all requested scopes have already been granted.
   if ([requestedScopes isSubsetOfSet:grantedScopes]) {
     // All requested scopes have already been granted, notify callback of failure.
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeScopesAlreadyGranted
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeScopesAlreadyGranted];
     return;
   }
 
@@ -510,18 +518,22 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 }
 
 - (void)addScopes:(NSArray<NSString *> *)scopes
- presentingWindow:(NSWindow *)presentingWindow
-       completion:(nullable GIDSignInCompletion)completion {
-  GIDConfiguration *configuration = self.currentUser.configuration;
+             forUser:(GIDGoogleUser *)user
+    presentingWindow:(NSWindow *)presentingWindow
+          completion:(nullable GIDSignInCompletion)completion {
+  if (user != self.currentUser) {
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeMismatchWithCurrentUser];
+    return;
+  }
   GIDSignInInternalOptions *options =
-      [GIDSignInInternalOptions defaultOptionsWithConfiguration:configuration
+      [GIDSignInInternalOptions defaultOptionsWithConfiguration:user.configuration
                                                presentingWindow:presentingWindow
-                                                      loginHint:self.currentUser.profile.email
+                                                      loginHint:user.profile.email
                                                   addScopesFlow:YES
                                                      completion:completion];
 
   OIDAuthorizationRequest *lastAuthorizationRequest =
-      self.currentUser.authState.lastAuthorizationResponse.request;
+      user.authState.lastAuthorizationResponse.request;
   NSString *lastClaimsAsJSON =
       lastAuthorizationRequest.additionalParameters[kClaimsParameter];
   if (lastClaimsAsJSON) {
@@ -530,19 +542,12 @@ static NSString *const kConfigOpenIDRealmKey = @"GIDOpenIDRealm";
 
   NSSet<NSString *> *requestedScopes = [NSSet setWithArray:scopes];
   NSMutableSet<NSString *> *grantedScopes =
-      [NSMutableSet setWithArray:self.currentUser.grantedScopes];
+      [NSMutableSet setWithArray:user.grantedScopes];
 
   // Check to see if all requested scopes have already been granted.
   if ([requestedScopes isSubsetOfSet:grantedScopes]) {
     // All requested scopes have already been granted, notify callback of failure.
-    NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain
-                                         code:kGIDSignInErrorCodeScopesAlreadyGranted
-                                     userInfo:nil];
-    if (completion) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        completion(nil, error);
-      });
-    }
+    [self callCompletion:completion withErrorCode:kGIDSignInErrorCodeScopesAlreadyGranted];
     return;
   }
 
@@ -613,7 +618,6 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
   GIDPercentEncodePlusInQuery(revokeURLComponents);
 
   [self startFetchURL:revokeURLComponents.URL
-              fromAuthState:authState
                 withComment:@"GIDSignIn: revoke tokens"
       withCompletionHandler:^(NSData *data, NSError *error) {
     // Revoking an already revoked token seems always successful, which helps us here.
@@ -691,7 +695,7 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
 
 #pragma mark - Private methods
 
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService {
   return [self initWithKeychainStore:keychainStore
            authStateMigrationService:authStateMigrationService
@@ -699,16 +703,40 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
                         userDefaults:NSUserDefaults.standardUserDefaults];
 }
 
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults {
+  return [self initWithKeychainStore:keychainStore
+           authStateMigrationService:authStateMigrationService
+                              bundle:bundle
+                        userDefaults:userDefaults
+                authorizationService:[[OIDAuthorizationService alloc] init]
+                      fetcherService:nil];
+}
+
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
+            authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
+                               bundle:(id<GIDBundle>)bundle
+                         userDefaults:(NSUserDefaults *)userDefaults
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
+#elif TARGET_OS_OSX
+                 authorizationService:(id<OIDAuthorizationServiceMacProtocol>)authorizationService
+#endif // TARGET_OS_OSX
+                       fetcherService:
+                           (nullable id<GTMSessionFetcherServiceProtocol>)fetcherService {
   self = [super init];
   if (self) {
     _bundle = bundle;
     _userDefaults = userDefaults;
     _keychainStore = keychainStore;
+    _authorizationService = authorizationService;
+    _fetcherService = fetcherService;
     _claimsInternalOptions = [[GIDClaimsInternalOptions alloc] init];
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+    _emmSupport = [[GIDEMMSupport alloc] init];
+#endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 
     // Try to set the active configuration from the bundle's Info.plist.
     _configuration = [GIDSignIn configurationFromBundle:_bundle];
@@ -737,7 +765,7 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
 }
 
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
                              appCheck:(GIDAppCheck *)appCheck {
   return [self initWithKeychainStore:keychainStore
@@ -747,18 +775,40 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
                         userDefaults:NSUserDefaults.standardUserDefaults];
 }
 
-- (instancetype)initWithKeychainStore:(GTMKeychainStore *)keychainStore
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
             authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
                              appCheck:(GIDAppCheck *)appCheck
                                bundle:(id<GIDBundle>)bundle
                          userDefaults:(NSUserDefaults *)userDefaults {
+  return [self initWithKeychainStore:keychainStore
+           authStateMigrationService:authStateMigrationService
+                            appCheck:appCheck
+                          emmSupport:[[GIDEMMSupport alloc] init]
+                              bundle:bundle
+                        userDefaults:userDefaults
+                authorizationService:[[OIDAuthorizationService alloc] init]
+                      fetcherService:nil];
+}
+
+- (instancetype)initWithKeychainStore:(id<GTMAuthSessionStore>)keychainStore
+            authStateMigrationService:(GIDAuthStateMigration *)authStateMigrationService
+                             appCheck:(nullable GIDAppCheck *)appCheck
+                           emmSupport:(GIDEMMSupport *)emmSupport
+                               bundle:(id<GIDBundle>)bundle
+                         userDefaults:(NSUserDefaults *)userDefaults
+                 authorizationService:(id<OIDAuthorizationServiceIOSProtocol>)authorizationService
+                       fetcherService:
+                           (nullable id<GTMSessionFetcherServiceProtocol>)fetcherService {
   self = [self initWithKeychainStore:keychainStore
            authStateMigrationService:authStateMigrationService
                               bundle:bundle
-                        userDefaults:userDefaults];
+                        userDefaults:userDefaults
+                authorizationService:authorizationService
+                      fetcherService:fetcherService];
   if (self) {
     _appCheck = appCheck;
     _configureAppCheckCalled = NO;
+    _emmSupport = emmSupport;
   }
   return self;
 }
@@ -853,20 +903,20 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
   [self authorizationRequestWithOptions:options
                              completion:^(OIDAuthorizationRequest * _Nullable request,
                                           NSError * _Nullable error) {
-    self->_currentAuthorizationFlow =
-        [OIDAuthorizationService presentAuthorizationRequest:request
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                                    presentingViewController:options.presentingViewController
-#elif TARGET_OS_OSX
-                                       presentingWindow:options.presentingWindow
-#endif // TARGET_OS_OSX
-                                                    callback:
-                                                      ^(OIDAuthorizationResponse *_Nullable authorizationResponse,
-                                                        NSError *_Nullable error) {
+    OIDAuthorizationCallback callback =
+        ^(OIDAuthorizationResponse *_Nullable authorizationResponse, NSError *_Nullable error) {
       [self processAuthorizationResponse:authorizationResponse
                                    error:error
                               emmSupport:emmSupport];
-    }];
+    };
+    self->_currentAuthorizationFlow =
+        [self->_authorizationService presentAuthorizationRequest:request
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+                                        presentingViewController:options.presentingViewController
+#elif TARGET_OS_OSX
+                                                presentingWindow:options.presentingWindow
+#endif // TARGET_OS_OSX
+                                                        callback:callback];
   }];
 }
 
@@ -971,9 +1021,9 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
 
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   [additionalParameters addEntriesFromDictionary:
-      [GIDEMMSupport parametersWithParameters:options.extraParams
-                                   emmSupport:emmSupport
-                       isPasscodeInfoRequired:NO]];
+      [_emmSupport parametersWithParameters:options.extraParams
+                                 emmSupport:emmSupport
+                     isPasscodeInfoRequired:NO]];
 #elif TARGET_OS_OSX || TARGET_OS_MACCATALYST
   [additionalParameters addEntriesFromDictionary:options.extraParams];
 #endif // TARGET_OS_OSX || TARGET_OS_MACCATALYST
@@ -1018,8 +1068,8 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
       if (authFlow.emmSupport) {
         deferredToEMMHandler = YES;
         [authFlow wait];
-        [[GIDEMMErrorHandler sharedInstance] handleErrorFromResponse:params
-                                                          completion:^(BOOL handled) {
+        [self->_emmSupport handleErrorFromResponse:params
+                                        completion:^(BOOL handled) {
           // Set the error before -next, which runs the queued callbacks that read it.
           authFlow.error = [self authorizationErrorWithParameters:params isEMMError:handled];
           [authFlow next];
@@ -1103,9 +1153,9 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
       authState.lastAuthorizationResponse.additionalParameters;
   NSString *passcodeInfoRequired = (NSString *)params[kEMMPasscodeInfoRequiredKeyName];
   [additionalParameters addEntriesFromDictionary:
-      [GIDEMMSupport parametersWithParameters:@{}
-                                   emmSupport:authFlow.emmSupport
-                       isPasscodeInfoRequired:passcodeInfoRequired.length > 0]];
+      [_emmSupport parametersWithParameters:@{}
+                                 emmSupport:authFlow.emmSupport
+                     isPasscodeInfoRequired:passcodeInfoRequired.length > 0]];
 #endif // TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   [additionalParameters addEntriesFromDictionary:[GIDSignInPreferences loggingParameters]];
 
@@ -1121,16 +1171,16 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
   }
 
   [authFlow wait];
-  [OIDAuthorizationService performTokenRequest:tokenRequest
-                 originalAuthorizationResponse:authFlow.authState.lastAuthorizationResponse
-                                      callback:^(OIDTokenResponse *_Nullable tokenResponse,
-                                                 NSError *_Nullable error) {
+  [_authorizationService performTokenRequest:tokenRequest
+               originalAuthorizationResponse:authFlow.authState.lastAuthorizationResponse
+                                    callback:^(OIDTokenResponse *_Nullable tokenResponse,
+                                               NSError *_Nullable error) {
     [authState updateWithTokenResponse:tokenResponse error:error];
     authFlow.error = error;
 
 #if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
     if (authFlow.emmSupport) {
-      [GIDEMMSupport handleTokenFetchEMMError:error completion:^(NSError *error) {
+      [self->_emmSupport handleTokenFetchEMMError:error completion:^(NSError *error) {
         authFlow.error = error;
         [authFlow next];
       }];
@@ -1162,7 +1212,8 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
                                         profileData:handlerAuthFlow.profileData];
       } else {
         GIDGoogleUser *user = [[GIDGoogleUser alloc] initWithAuthState:authState
-                                                           profileData:handlerAuthFlow.profileData];
+                                                           profileData:handlerAuthFlow.profileData
+                                                  authorizationService:self->_authorizationService];
         self.currentUser = user;
       }
     }
@@ -1199,7 +1250,6 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
       ];
       GIDPercentEncodePlusInQuery(infoURLComponents);
       [self startFetchURL:infoURLComponents.URL
-                  fromAuthState:authState
                     withComment:@"GIDSignIn: fetch basic profile info"
           withCompletionHandler:^(NSData *data, NSError *error) {
         if (data && !error) {
@@ -1252,15 +1302,12 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
 }
 
 - (void)startFetchURL:(NSURL *)URL
-            fromAuthState:(OIDAuthState *)authState
               withComment:(NSString *)comment
     withCompletionHandler:(void (^)(NSData *, NSError *))handler {
   NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:URL];
   GTMSessionFetcher *fetcher;
-  GTMAuthSession *authorization = [[GTMAuthSession alloc] initWithAuthState:authState];
-  id<GTMSessionFetcherServiceProtocol> fetcherService = authorization.fetcherService;
-  if (fetcherService) {
-    fetcher = [fetcherService fetcherWithRequest:request];
+  if (_fetcherService) {
+    fetcher = [_fetcherService fetcherWithRequest:request];
   } else {
     fetcher = [GTMSessionFetcher fetcherWithRequest:request];
   }
@@ -1321,6 +1368,19 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
     errorCode = kGIDSignInErrorCodeCanceled;
   }
   return [self errorWithString:errorString code:errorCode];
+}
+
+// Calls `completion`, if there is one, asynchronously on the main queue with no result and a
+// `kGIDSignInErrorDomain` error with `code`.
+- (void)callCompletion:(nullable GIDSignInCompletion)completion
+         withErrorCode:(GIDSignInErrorCode)code {
+  if (!completion) {
+    return;
+  }
+  NSError *error = [NSError errorWithDomain:kGIDSignInErrorDomain code:code userInfo:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    completion(nil, error);
+  });
 }
 
 - (NSError *)errorWithString:(NSString *)errorString code:(GIDSignInErrorCode)code {

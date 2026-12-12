@@ -42,11 +42,13 @@ NSString *const kAuthTime = @"1757753868";
 NSTimeInterval const kIDTokenExpires = 1000;
 NSTimeInterval const kIssuedAt = 0;
 
+NSString *const kFatEmailKey = @"email";
 NSString *const kFatNameKey = @"name";
 NSString *const kFatGivenNameKey = @"given_name";
 NSString *const kFatFamilyNameKey = @"family_name";
 NSString *const kFatPictureURLKey = @"picture";
 
+NSString * const kFatEmail = @"fake.username@example.com";
 NSString * const kFatName = @"fake username";
 NSString * const kFatGivenName = @"fake";
 NSString * const kFatFamilyName = @"username";
@@ -85,12 +87,30 @@ NSString * const kFatPictureURL = @"fake_user_picture_url";
                            refreshToken:(NSString *)refreshToken
                        refreshExpiresIn:(NSNumber *)refreshExpiresIn
                            tokenRequest:(OIDTokenRequest *)tokenRequest {
+  return [OIDTokenResponse testInstanceWithIDToken:idToken
+                                       accessToken:accessToken
+                                         expiresIn:expiresIn
+                                      refreshToken:refreshToken
+                                  refreshExpiresIn:refreshExpiresIn
+                                             scope:nil
+                                      tokenRequest:tokenRequest];
+}
+
++ (instancetype)testInstanceWithIDToken:(NSString *)idToken
+                            accessToken:(NSString *)accessToken
+                              expiresIn:(NSNumber *)expiresIn
+                           refreshToken:(NSString *)refreshToken
+                       refreshExpiresIn:(NSNumber *)refreshExpiresIn
+                                  scope:(NSString *)scope
+                           tokenRequest:(OIDTokenRequest *)tokenRequest {
+  NSString *grantedScope =
+      scope ?: [OIDScopeUtilities scopesWithArray:@[ OIDAuthorizationRequestTestingScope2 ]];
   NSMutableDictionary<NSString *, NSObject<NSCopying> *> *parameters = [[NSMutableDictionary alloc] initWithDictionary:@{
     @"access_token" : accessToken ?: kAccessToken,
     @"expires_in" : expiresIn ?: @(kAccessTokenExpiresIn),
     @"token_type" : @"example_token_type",
     @"refresh_token" : refreshToken ?: kRefreshToken,
-    @"scope" : [OIDScopeUtilities scopesWithArray:@[ OIDAuthorizationRequestTestingScope2 ]],
+    @"scope" : grantedScope,
     @"server_code" : kServerAuthCode,
   }];
   if (idToken) {
@@ -156,6 +176,7 @@ NSString * const kFatPictureURL = @"fake_user_picture_url";
   }];
   if (fat) {
     [payloadContents addEntriesFromDictionary:@{
+      kFatEmailKey : kFatEmail,
       kFatNameKey : kFatName,
       kFatGivenNameKey : kFatGivenName,
       kFatFamilyNameKey : kFatFamilyName,

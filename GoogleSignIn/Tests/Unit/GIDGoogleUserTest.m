@@ -35,23 +35,19 @@
 
 #ifdef SWIFT_PACKAGE
 @import AppAuth;
-@import GoogleUtilities_MethodSwizzler;
-@import GoogleUtilities_SwizzlerTestHelpers;
+@import AppAuthTestHelpers;
 @import GTMAppAuth;
-@import OCMock;
 #else
 #import <AppAuth/OIDAuthState.h>
 #import <AppAuth/OIDAuthorizationRequest.h>
 #import <AppAuth/OIDAuthorizationResponse.h>
 #import <AppAuth/OIDAuthorizationService.h>
 #import <AppAuth/OIDError.h>
+#import <AppAuth/OIDFakeAuthorizationService.h>
 #import <AppAuth/OIDIDToken.h>
 #import <AppAuth/OIDScopeUtilities.h>
 #import <AppAuth/OIDTokenRequest.h>
 #import <AppAuth/OIDTokenResponse.h>
-#import <GoogleUtilities/GULSwizzler.h>
-#import <GoogleUtilities/GULSwizzler+Unswizzle.h>
-#import <OCMock/OCMock.h>
 #endif
 
 // Observer that runs `onChange` and `onChangeWithDictionary` whenever an observed key path changes.
@@ -92,34 +88,15 @@ static NSString *const kNewScope = @"newScope";
 @end
 
 @implementation GIDGoogleUserTest {
-  // The saved token fetch handler.
-  OIDTokenCallback _tokenFetchHandler;
-  // The saved token request.
-  OIDTokenRequest *_savedTokenRequest;
+  // Stands in for AppAuth; records the token requests the user makes.
+  OIDFakeAuthorizationService *_authorizationService;
 }
 
 - (void)setUp {
-  _tokenFetchHandler = nil;
-  _savedTokenRequest = nil;
-  
-  // We need to use swizzle here because OCMock can not stub class method with arguments.
-  [GULSwizzler swizzleClass:[OIDAuthorizationService class]
-                    selector:@selector(performTokenRequest:originalAuthorizationResponse:callback:)
-            isClassSelector:YES
-                  withBlock:^(id sender,
-                              OIDTokenRequest *request,
-                              OIDAuthorizationResponse *authorizationResponse,
-                              OIDTokenCallback callback) {
-    // Save the OIDTokenRequest and OIDTokenCallback.
-    self->_savedTokenRequest = request;
-    self->_tokenFetchHandler = [callback copy];
-  }];
+  _authorizationService = [[OIDFakeAuthorizationService alloc] init];
 }
 
 - (void)tearDown {
-  [GULSwizzler unswizzleClass:[OIDAuthorizationService class]
-                     selector:@selector(performTokenRequest:originalAuthorizationResponse:callback:)
-              isClassSelector:YES];
   [GIDSignInPreferences resetWrapperIdentifier];
 }
 
@@ -707,7 +684,8 @@ static NSString *const kNewScope = @"newScope";
                                                                 refreshToken:kRefreshToken
                                                                 tokenRequest:nil];
   
-  _tokenFetchHandler(fakeResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -734,8 +712,8 @@ static NSString *const kNewScope = @"newScope";
     XCTAssertNil(user.idToken);
   }];
   
-  
-  _tokenFetchHandler(fakeResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -763,8 +741,8 @@ static NSString *const kNewScope = @"newScope";
     [self verifyUser:user idTokenExpiresIn:kNewIDTokenExpiresIn];
   }];
   
-  
-  _tokenFetchHandler(fakeResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -794,8 +772,8 @@ static NSString *const kNewScope = @"newScope";
     [self verifyUser:user idTokenExpiresIn:kNewIDTokenExpiresIn];
   }];
   
-  
-  _tokenFetchHandler(fakeResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -819,6 +797,7 @@ static NSString *const kNewScope = @"newScope";
   
   [self waitForExpectationsWithTimeout:1 handler:nil];
   
+  XCTAssertEqual(_authorizationService.tokenRequestCount, 0u);
   XCTAssertEqualObjects(user.accessToken.tokenString, accessTokenStringBeforeRefresh);
   [self verifyUser:user accessTokenExpiresIn:expiresIn];
   XCTAssertEqualObjects(user.idToken.tokenString, idTokenStringBeforeRefresh);
@@ -844,7 +823,8 @@ static NSString *const kNewScope = @"newScope";
     XCTAssertNil(user);
   }];
   
-  _tokenFetchHandler(nil, [self fakeError]);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(nil, [self fakeError]);
   [self waitForExpectationsWithTimeout:1 handler:nil];
   
   XCTAssertEqualObjects(user.accessToken.tokenString, accessTokenStringBeforeRefresh);
@@ -891,8 +871,9 @@ static NSString *const kNewScope = @"newScope";
     [self verifyUser:user idTokenExpiresIn:kNewIDTokenExpiresIn];
   }];
   
-  
-  _tokenFetchHandler(fakeResponse, nil);
+  XCTAssertEqual(_authorizationService.tokenRequestCount, 1u);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -940,8 +921,8 @@ static NSString *const kNewScope = @"newScope";
                                               NSError *_Nullable error) {
     [completionExpectation fulfill];
   }];
-  XCTAssertNotNil(_tokenFetchHandler);
-  OIDTokenCallback tokenFetchHandler = _tokenFetchHandler;
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  OIDTokenCallback tokenFetchHandler = _authorizationService.lastTokenCallback;
 
   XCTestExpectation *refreshExpectation = [self expectationWithDescription:@"Refreshes finished"];
   XCTestExpectation *updateExpectation = [self expectationWithDescription:@"Updates finished"];
@@ -1070,7 +1051,8 @@ static NSString *const kNewScope = @"newScope";
                                       expiresIn:@(kAccessTokenExpiresIn)
                                    refreshToken:kRefreshToken
                                    tokenRequest:nil];
-  _tokenFetchHandler(staleResponse, nil);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(staleResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 
   XCTAssertEqualObjects(user.accessToken.tokenString, @"access_token_after_add_scopes");
@@ -1101,7 +1083,8 @@ static NSString *const kNewScope = @"newScope";
   NSError *staleError = [NSError errorWithDomain:OIDOAuthTokenErrorDomain
                                             code:OIDErrorCodeOAuthTokenInvalidGrant
                                         userInfo:nil];
-  _tokenFetchHandler(nil, staleError);
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(nil, staleError);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 
   XCTAssertTrue(user.authState.isAuthorized);
@@ -1124,15 +1107,18 @@ static NSString *const kNewScope = @"newScope";
     [expectation fulfill];
   }];
 
-  XCTAssertEqualObjects(_savedTokenRequest.additionalParameters[@"gidwrapper"], @"firebase");
+  XCTAssertEqualObjects(_authorizationService.lastTokenRequest.additionalParameters[@"gidwrapper"],
+                        @"firebase");
 
   // Clean up the handler by providing a fake response to fulfill any internal state.
-  OIDTokenResponse *fakeResponse = [OIDTokenResponse testInstanceWithIDToken:nil
-                                                                 accessToken:kNewAccessToken
-                                                                   expiresIn:@(kAccessTokenExpiresIn)
-                                                                refreshToken:kRefreshToken
-                                                                tokenRequest:_savedTokenRequest];
-  _tokenFetchHandler(fakeResponse, nil);
+  OIDTokenResponse *fakeResponse =
+      [OIDTokenResponse testInstanceWithIDToken:nil
+                                    accessToken:kNewAccessToken
+                                      expiresIn:@(kAccessTokenExpiresIn)
+                                   refreshToken:kRefreshToken
+                                   tokenRequest:_authorizationService.lastTokenRequest];
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -1151,15 +1137,17 @@ static NSString *const kNewScope = @"newScope";
     [expectation fulfill];
   }];
 
-  XCTAssertNil(_savedTokenRequest.additionalParameters[@"gidwrapper"]);
+  XCTAssertNil(_authorizationService.lastTokenRequest.additionalParameters[@"gidwrapper"]);
 
   // Clean up the handler by providing a fake response.
-  OIDTokenResponse *fakeResponse = [OIDTokenResponse testInstanceWithIDToken:nil
-                                                                 accessToken:kNewAccessToken
-                                                                   expiresIn:@(kAccessTokenExpiresIn)
-                                                                refreshToken:kRefreshToken
-                                                                tokenRequest:_savedTokenRequest];
-  _tokenFetchHandler(fakeResponse, nil);
+  OIDTokenResponse *fakeResponse =
+      [OIDTokenResponse testInstanceWithIDToken:nil
+                                    accessToken:kNewAccessToken
+                                      expiresIn:@(kAccessTokenExpiresIn)
+                                   refreshToken:kRefreshToken
+                                   tokenRequest:_authorizationService.lastTokenRequest];
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
@@ -1183,109 +1171,48 @@ static NSString *const kNewScope = @"newScope";
   }];
 
   // Assert the captured token request additionalParameters does NOT contain key @"gidwrapper".
-  XCTAssertNil(_savedTokenRequest.additionalParameters[@"gidwrapper"]);
+  XCTAssertNil(_authorizationService.lastTokenRequest.additionalParameters[@"gidwrapper"]);
 
   // Assert it DOES contain kSDKVersionLoggingParameter and kEnvironmentLoggingParameter.
-  XCTAssertEqualObjects(_savedTokenRequest.additionalParameters[kSDKVersionLoggingParameter],
-                        [GIDSignInPreferences sdkVersion]);
-  XCTAssertEqualObjects(_savedTokenRequest.additionalParameters[kEnvironmentLoggingParameter],
-                        [GIDSignInPreferences environment]);
+  XCTAssertEqualObjects(
+      _authorizationService.lastTokenRequest.additionalParameters[kSDKVersionLoggingParameter],
+      [GIDSignInPreferences sdkVersion]);
+  XCTAssertEqualObjects(
+      _authorizationService.lastTokenRequest.additionalParameters[kEnvironmentLoggingParameter],
+      [GIDSignInPreferences environment]);
 
   // Clean up the handler by providing a fake response.
-  OIDTokenResponse *fakeResponse = [OIDTokenResponse testInstanceWithIDToken:nil
-                                                                 accessToken:kNewAccessToken
-                                                                   expiresIn:@(kAccessTokenExpiresIn)
-                                                                refreshToken:kRefreshToken
-                                                                tokenRequest:_savedTokenRequest];
-  _tokenFetchHandler(fakeResponse, nil);
+  OIDTokenResponse *fakeResponse =
+      [OIDTokenResponse testInstanceWithIDToken:nil
+                                    accessToken:kNewAccessToken
+                                      expiresIn:@(kAccessTokenExpiresIn)
+                                   refreshToken:kRefreshToken
+                                   tokenRequest:_authorizationService.lastTokenRequest];
+  XCTAssertNotNil(_authorizationService.lastTokenCallback);
+  _authorizationService.lastTokenCallback(fakeResponse, nil);
   [self waitForExpectationsWithTimeout:1 handler:nil];
 }
 
-# pragma mark - Test `addScopes:`
+// Only `GIDSignIn` reports a mismatch now, so getting one shows the public method forwarded to it.
+- (void)testAddScopes_forwardsToSignIn {
+  GIDGoogleUser *user = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
+                                                idTokenExpiresIn:kIDTokenExpiresIn];
 
-- (void)testAddScopes_success {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-  [[signIn expect] addScopes:OCMOCK_ANY
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:OCMOCK_ANY
-#elif TARGET_OS_OSX
-              presentingWindow:OCMOCK_ANY
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:OCMOCK_ANY];
-  
-  GIDGoogleUser *currentUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                       idTokenExpiresIn:kIDTokenExpiresIn];
-  
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  [currentUser addScopes:@[kNewScope]
+  XCTestExpectation *expectation = [self expectationWithDescription:@"Completion is called."];
+  [user addScopes:@[ kNewScope ]
 #if TARGET_OS_IOS || TARGET_OS_MACCATALYST
       presentingViewController:[[UIViewController alloc] init]
 #elif TARGET_OS_OSX
               presentingWindow:[[NSWindow alloc] init]
 #endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:nil];
-  
-  [signIn verify];
-}
-
-- (void)testAddScopes_failure_addScopesToPreviousUser {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-
-  GIDGoogleUser *currentUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                       idTokenExpiresIn:kIDTokenExpiresIn];
-  
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  GIDGoogleUser *previousUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                        idTokenExpiresIn:kNewIDTokenExpiresIn];
-  
-  XCTestExpectation *expectation =
-      [self expectationWithDescription:@"Completion is called."];
-  
-  [previousUser addScopes:@[kNewScope]
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:[[UIViewController alloc] init]
-#elif TARGET_OS_OSX
-              presentingWindow:[[NSWindow alloc] init]
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:^(GIDSignInResult *signInResult, NSError *error) {
-    [expectation fulfill];
+                    completion:^(GIDSignInResult *_Nullable signInResult,
+                                 NSError *_Nullable error) {
     XCTAssertNil(signInResult);
+    XCTAssertEqualObjects(error.domain, kGIDSignInErrorDomain);
     XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
-  }];
-  
-  [self waitForExpectationsWithTimeout:1 handler:nil];
-}
-
-- (void)testAddScopes_failure_addScopesToPreviousUser_currentUserIsNull {
-  id signIn = OCMClassMock([GIDSignIn class]);
-  OCMStub([signIn sharedInstance]).andReturn(signIn);
-
-  GIDGoogleUser *currentUser = nil;
-  OCMStub([signIn currentUser]).andReturn(currentUser);
-  
-  GIDGoogleUser *previousUser = [self googleUserWithAccessTokenExpiresIn:kAccessTokenExpiresIn
-                                                        idTokenExpiresIn:kNewIDTokenExpiresIn];
-  
-  XCTestExpectation *expectation =
-      [self expectationWithDescription:@"Completion is called."];
-  
-  [previousUser addScopes:@[kNewScope]
-#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
-      presentingViewController:[[UIViewController alloc] init]
-#elif TARGET_OS_OSX
-              presentingWindow:[[NSWindow alloc] init]
-#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
-                    completion:^(GIDSignInResult *signInResult, NSError *error) {
     [expectation fulfill];
-    XCTAssertNil(signInResult);
-    XCTAssertEqual(error.code, kGIDSignInErrorCodeMismatchWithCurrentUser);
   }];
-  
-  [self waitForExpectationsWithTimeout:1 handler:nil];
+  [self waitForExpectations:@[ expectation ] timeout:1];
 }
 
 #pragma mark - Helpers
@@ -1299,7 +1226,9 @@ static NSString *const kNewScope = @"newScope";
                                              accessTokenExpiresIn:accessTokenExpiresIn
                                                      refreshToken:kRefreshToken];
   
-  return [[GIDGoogleUser alloc] initWithAuthState:authState profileData:nil];
+  return [[GIDGoogleUser alloc] initWithAuthState:authState
+                                      profileData:nil
+                             authorizationService:_authorizationService];
 }
 
 - (GIDGoogleUser *)googleUserWithAccessTokenExpiresIn:(NSTimeInterval)accessTokenExpiresIn
@@ -1313,7 +1242,9 @@ static NSString *const kNewScope = @"newScope";
                                                      refreshToken:kRefreshToken
                                             refreshTokenExpiresIn:refreshTokenExpiresIn];
   
-  return [[GIDGoogleUser alloc] initWithAuthState:authState profileData:nil];
+  return [[GIDGoogleUser alloc] initWithAuthState:authState
+                                      profileData:nil
+                             authorizationService:_authorizationService];
 }
 
 // Returns an auth state whose token response grants `scopes`. The OIDTokenResponse test helpers

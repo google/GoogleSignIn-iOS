@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-
+    
   spm-build-test:
     runs-on: ${{ matrix.os }}
     strategy:
