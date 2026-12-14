@@ -58,10 +58,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface GIDAuthStateMigration ()
 
-/// Returns a `GTMAuthSession` given the provided token URL.
+/// Returns a `GTMAuthSession` built from the pre-5.0 keychain items, or `nil` if none was found or
+/// the migration failed.
 ///
-/// This method enables using an instance of `GIDAuthStateMigration` that is created with a fake
-/// `GTMKeychainStore` and thereby minimizes mocking.
+/// Declared here so the tests can call this private method directly and check the session it
+/// builds, without running a full migration.
 - (nullable GTMAuthSession *)
     extractAuthSessionWithTokenURL:(NSURL *)tokenURL callbackPath:(NSString *)callbackPath;
 
@@ -299,12 +300,13 @@ NS_ASSUME_NONNULL_BEGIN
   return [NSString stringWithFormat:@"%@%@", fingerprint, kAdditionalTokenRequestParametersPostfix];
 }
 
-// Asserts that `authSession` carries the client ID and redirect URI derived from the saved
-// fingerprint, and the parameters from both the GTMOAuth2 persistence string and the additional
-// token request parameters in the legacy keychain.
+// Asserts that `authSession` carries the token URL passed to the migration, the client ID and
+// redirect URI derived from the saved fingerprint, and exactly the parameters from the GTMOAuth2
+// persistence string and the additional token request parameters in the legacy keychain.
 - (void)assertMigratedAuthSession:(nullable GTMAuthSession *)authSession {
   XCTAssertNotNil(authSession);
   OIDTokenRequest *request = authSession.authState.lastTokenResponse.request;
+  XCTAssertEqualObjects(request.configuration.tokenEndpoint.absoluteString, kTokenURL);
   XCTAssertEqualObjects(request.clientID, kClientID);
   XCTAssertEqualObjects(request.redirectURL.absoluteString, kRedirectURI);
   NSDictionary<NSString *, NSString *> *expectedParameters = @{
@@ -313,12 +315,7 @@ NS_ASSUME_NONNULL_BEGIN
     @"param3" : @"value3",
     @"param4" : @"value4",
   };
-  for (NSString *name in expectedParameters) {
-    XCTAssertEqualObjects(request.additionalParameters[name],
-                          expectedParameters[name],
-                          @"%@",
-                          name);
-  }
+  XCTAssertEqualObjects(request.additionalParameters, expectedParameters);
 }
 
 // Seeds the legacy auth state that a migration on the current platform would move into
