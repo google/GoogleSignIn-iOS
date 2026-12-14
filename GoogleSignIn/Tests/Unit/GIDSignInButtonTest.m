@@ -112,16 +112,20 @@ static NSString * const kAppBundleId = @"FakeBundleID";
 - (void)testSetEnabled {
   GIDSignInButton *button = [[GIDSignInButton alloc] init];
   UIImageView *icon = [self iconOfButton:button];
-  UIImage *enabledIcon = icon.image;
-  XCTAssertNotNil(enabledIcon);
+  // Each update reloads the image, so `-[UIImage isEqual:]` does not return true (despite the
+  // Apple docs); hence, the image data comparison.
+  NSData *enabledIconData = UIImagePNGRepresentation(icon.image);
+  XCTAssertNotNil(enabledIconData);
   // Checks default value for |button.enabled|
   XCTAssertTrue(button.enabled, @"Button should be default enabled");
-  // Checks that button redraw when enabled set YES.
+  // Checks that button redraw when enabled set NO.
   [button.layer displayIfNeeded];
   button.enabled = NO;
   XCTAssertTrue(button.layer.needsDisplay);
   XCTAssertFalse(button.enabled);
-  XCTAssertNotEqual(icon.image, enabledIcon, @"disabling should load the dimmed icon");
+  XCTAssertNotEqualObjects(UIImagePNGRepresentation(icon.image),
+                           enabledIconData,
+                           @"disabling should load the dimmed icon");
   // Checks nothing happen if setting same value.
   [button.layer displayIfNeeded];
   button.enabled = NO;
@@ -131,6 +135,9 @@ static NSString * const kAppBundleId = @"FakeBundleID";
   button.enabled = YES;
   XCTAssertTrue(button.layer.needsDisplay);
   XCTAssertTrue(button.enabled);
+  XCTAssertEqualObjects(UIImagePNGRepresentation(icon.image),
+                        enabledIconData,
+                        @"enabling should restore the full icon");
   // Checks nothing happen if setting same value.
   [button.layer displayIfNeeded];
   button.enabled = YES;
