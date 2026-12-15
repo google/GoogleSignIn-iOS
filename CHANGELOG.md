@@ -1,6 +1,7 @@
 # Unreleased
 - Swift Package Manager now requires AppAuth 3.1.0 or later.
 - Swift Package Manager now requires GTMAppAuth 6.1.0 or later.
+- Fix `addScopes` throwing "No active configuration" for a restored user when `GIDSignIn.configuration` is set in code rather than Info.plist.
 
 # 10.1.0
 - DEPRECATE COCOAPODS DISTRIBUTION. This is the last release published to CocoaPods, which becomes read-only on December 2, 2026 - migrate to Swift Package Manager using [MIGRATING_FROM_COCOAPODS.md](https://github.com/google/GoogleSignIn-iOS/blob/main/MIGRATING_FROM_COCOAPODS.md). ([#656](https://github.com/google/GoogleSignIn-iOS/pull/656))
