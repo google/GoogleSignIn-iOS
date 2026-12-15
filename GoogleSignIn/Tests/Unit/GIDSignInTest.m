@@ -837,6 +837,51 @@ static NSString *const kMultipleClaimsJsonString =
   XCTAssertNil(_signIn.currentUser);
 }
 
+// Verifies that adding scopes for a restored user uses the user's configuration, so it works in an
+// app that sets `GIDSignIn.configuration` in code and hasn't set it again since launch.
+- (void)testAddScopesForUser_restoredUserWithoutActiveConfiguration {
+  // The app registers the URL scheme for the restored user's client ID.
+  _fakeMainBundle =
+      [[GIDFakeMainBundle alloc] initWithClientID:OIDAuthorizationRequestTestingClientID];
+  [_fakeMainBundle fakeAllSchemesSupported];
+  [self resetSignIn];
+  [self storeSessionWithAuthState:[self authStateWithIDToken:[OIDTokenResponse fatIDToken]
+                                                 accessToken:kAccessToken
+                                                   expiresIn:nil]];
+  _signIn.configuration = nil;
+  XCTAssertTrue([_signIn restorePreviousSignInNoRefresh]);
+  GIDGoogleUser *user = _signIn.currentUser;
+  XCTAssertNotNil(user.configuration);
+
+  XCTestExpectation *addScopesExpectation =
+      [self expectationWithDescription:@"addScopes completion called"];
+  GIDSignInCompletion completion = ^(GIDSignInResult *_Nullable signInResult,
+                                     NSError *_Nullable error) {
+    XCTAssertNil(error);
+    XCTAssertEqual(signInResult.user, user);
+    [addScopesExpectation fulfill];
+  };
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  XCTAssertNoThrow([_signIn addScopes:@[ kNewScope ]
+                              forUser:user
+             presentingViewController:_presentingViewController
+                           completion:completion]);
+#elif TARGET_OS_OSX
+  XCTAssertNoThrow([_signIn addScopes:@[ kNewScope ]
+                              forUser:user
+                     presentingWindow:_presentingWindow
+                           completion:completion]);
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
+
+  OIDAuthorizationRequest *authRequest = _authorizationService.lastAuthorizationRequest;
+  XCTAssertEqualObjects(authRequest.clientID, user.configuration.clientID);
+  XCTAssertTrue([[authRequest.scope componentsSeparatedByString:@" "] containsObject:kNewScope]);
+
+  [self finishAuthorizationWithAdditionalParameters:nil errorString:nil];
+  [self finishTokenRequestWithIDToken:nil accessToken:kAccessToken expiresIn:nil];
+  [self waitForExpectations:@[ addScopesExpectation ] timeout:1];
+}
+
 - (void)testOpenIDRealm {
   _signIn.configuration = [[GIDConfiguration alloc] initWithClientID:kClientId
                                                       serverClientID:nil
@@ -1327,6 +1372,21 @@ static NSString *const kMultipleClaimsJsonString =
   } @finally {
   }
   XCTAssert(threw);
+}
+
+- (void)testNoConfigurationException {
+  _signIn.configuration = nil;
+#if TARGET_OS_IOS || TARGET_OS_MACCATALYST
+  XCTAssertThrowsSpecificNamed([_signIn signInWithPresentingViewController:_presentingViewController
+                                                                completion:nil],
+                               NSException,
+                               NSInvalidArgumentException);
+#elif TARGET_OS_OSX
+  XCTAssertThrowsSpecificNamed([_signIn signInWithPresentingWindow:_presentingWindow
+                                                        completion:nil],
+                               NSException,
+                               NSInvalidArgumentException);
+#endif // TARGET_OS_IOS || TARGET_OS_MACCATALYST
 }
 
 - (void)testSchemesNotSupportedException {

@@ -825,7 +825,7 @@ static void GIDPercentEncodePlusInQuery(NSURLComponents *components) {
 
   if (options.interactive) {
     // Ensure that a configuration has been provided.
-    if (!_configuration) {
+    if (!options.configuration) {
       // NOLINTNEXTLINE(google-objc-avoid-throwing-exception)
       [NSException raise:NSInvalidArgumentException
                   format:@"No active configuration. Make sure GIDClientID is set in Info.plist."];
