@@ -40,6 +40,36 @@ and depend on `.product(name: "GoogleSignIn", package: "GoogleSignIn-iOS")` (and
 If you currently use CocoaPods, see
 [Migrating from CocoaPods to Swift Package Manager](MIGRATING_FROM_COCOAPODS.md).
 
+## Supported versions
+
+### Policy
+
+**Xcode:** We support the two latest major versions of Xcode. Note that if Apple stops accepting one
+of the last two major versions for App Store submissions, we will also stop supporting it. Xcode
+betas are best-effort.
+
+**Swift:** We support the Swift versions that ship with the supported versions of Xcode.
+
+**Platforms:** We support the oldest iOS and macOS versions that the latest major version of Xcode
+can build apps for. We only raise these minimums in a major release, since raising a minimum is a
+breaking change under [semantic versioning](https://semver.org).
+
+**Older releases:** Fixes, security fixes included, go into the latest version only. You can
+stay on an older major version, but it won't get them.
+
+**CI:** Our CI runs on GitHub-hosted macOS runners, so it only covers the Xcode versions GitHub has
+installed. When GitHub retires an older Xcode that's still supported here, we keep supporting it on
+a best-effort basis, but CI stops testing it.
+
+### Currently supported
+
+| | Minimum version |
+|---|---|
+| Xcode | 26.2 |
+| Swift | 6.2 |
+| iOS (including Mac Catalyst) | 15.0 |
+| macOS | 12.0 |
+
 ## Getting Started
 
 Try either the [Objective-C](Samples/ObjC) or [Swift](Samples/Swift) sample app.
